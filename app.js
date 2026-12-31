@@ -47,7 +47,7 @@ const SOS=[
 ];
 
 /* ===== 状態 ===== */
-const VERSION='試作 0.3';
+const VERSION='試作 0.4';
 const KEY='tabi-v2';
 const clone=o=>JSON.parse(JSON.stringify(o));
 let S={tab:'today',idx:1,phase:'next',step:0,sim:false,cat:'ask',big:null,home:false,msg:'',
@@ -213,7 +213,7 @@ function vTrip(){
  <button class="btn soft" data-act="view:add" type="button">行きたい場所を足す</button>
  <button class="btn" data-act="view:edit" type="button">順番を直す・場所を外す</button>
  <h2>これから作る機能</h2><div class="soon">アプリの中のストリートビュー<em>次の段階</em></div><div class="soon">旅の準備（保存と点検）<em>段階4</em></div><div class="soon">思い出アルバム<em>段階5</em></div>
- <p class="note">${VERSION}</p>`}
+ <p class="note">今の版：${VERSION}</p><button class="btn" data-act="update" type="button">最新版に更新する</button>`}
 function vAdd(){
  let h=`<div class="card"><label class="eyebrow" for="q">行きたい場所の名前を入れてください</label>
  <textarea id="q" rows="2" placeholder="例：Pier 39、コイトタワー">${esc(S.q)}</textarea>
@@ -300,6 +300,7 @@ document.addEventListener('input',e=>{if(e.target.id==='q'){S.q=e.target.value;s
 document.addEventListener('click',e=>{
  const el=e.target.closest('[data-act]');if(!el||el.disabled)return;
  const [a,v]=el.dataset.act.split(':');let top=true;
+ if(a==='update'){el.textContent='更新しています…';(async()=>{try{if('serviceWorker' in navigator){const r=await navigator.serviceWorker.getRegistration();if(r)await r.update()}if(window.caches){const ks=await caches.keys();await Promise.all(ks.map(k=>caches.delete(k)))}}catch(err){}location.reload()})();return}
  if(a==='refit'){if(FIT)try{FIT()}catch(err){}return}
  S.msg='';
  const resetWalk=()=>{S.idx=1;S.phase='next';S.step=0};
