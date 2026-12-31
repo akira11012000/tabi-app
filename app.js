@@ -47,7 +47,7 @@ const SOS=[
 ];
 
 /* ===== 状態 ===== */
-const VERSION='試作 0.4';
+const VERSION='試作 0.5';
 const KEY='tabi-v2';
 const clone=o=>JSON.parse(JSON.stringify(o));
 let S={tab:'today',idx:1,phase:'next',step:0,sim:false,cat:'ask',big:null,home:false,msg:'',
@@ -68,7 +68,7 @@ const navNote=(st,pr)=>nearTo(st)||!pr||pr.q===st.q?'現在地から案内しま
 const gRoute=(a,b,mode)=>'https://www.google.com/maps/dir/?api=1&origin='+enc(a)+'&destination='+enc(b)+'&travelmode='+mode;
 const gPano=s=>'https://www.google.com/maps/@?api=1&map_action=pano&viewpoint='+s.lat+','+s.lng;
 const gFind=q=>'https://www.google.com/maps/search/?api=1&query='+enc(q);
-let SAY=[];
+let SAY=[],SVSTOP=null;
 
 /* ===== 区間（移動）の計算 ===== */
 const rad=x=>x*Math.PI/180;
@@ -144,6 +144,62 @@ function drawMap(){
   LMAP=m;setTimeout(()=>{try{m.invalidateSize();FIT()}catch(e){}},60);
  }catch(e){}}
 
+
+/* ===== アプリの中のストリートビュー（Google Maps JavaScript API） =====
+   鍵はこの端末だけに保存する。プログラムや公開場所には入れない。 */
+const GKEY='tabi-gkey';
+const getKey=()=>{try{return localStorage.getItem(GKEY)||''}catch(e){return ''}};
+const PV={el:null,pano:null,svc:null,forStop:null,home:null,loading:null,fail:''};
+window.gm_authFailure=()=>{PV.fail='Googleの鍵が正しくないか、設定が足りません。「ストリートビューの設定」を見直してください。';svMsg(PV.fail)};
+function svMsg(t){const m=$('panoMsg');if(m)m.textContent=t||''}
+function ensureMaps(key){
+ if(window.google&&google.maps&&google.maps.StreetViewPanorama)return Promise.resolve();
+ if(PV.loading)return PV.loading;
+ PV.loading=new Promise((ok,ng)=>{
+  const t=setTimeout(()=>{PV.loading=null;ng(new Error('timeout'))},20000);
+  window.__gmReady=()=>{clearTimeout(t);ok()};
+  const s=document.createElement('script');s.async=true;
+  s.src='https://maps.googleapis.com/maps/api/js?key='+enc(key)+'&v=weekly&language=ja&callback=__gmReady';
+  s.onerror=()=>{clearTimeout(t);PV.loading=null;ng(new Error('load'))};
+  document.head.appendChild(s)});
+ return PV.loading}
+function mountPano(st){
+ if(!$('panoSlot'))return;
+ svMsg('ストリートビューを読み込んでいます…');
+ ensureMaps(getKey()).then(()=>{
+  const slot=$('panoSlot');if(!slot)return;
+  if(!PV.el){PV.el=document.createElement('div');PV.el.className='pano';
+   /* 画面を作り直しても同じ表示部品を使い回す（表示回数を増やさないため） */
+   PV.pano=new google.maps.StreetViewPanorama(PV.el,{addressControl:false,fullscreenControl:false,zoomControl:false,panControl:false,motionTracking:false,motionTrackingControl:false,linksControl:true,showRoadLabels:true,enableCloseButton:false,visible:false});
+   PV.svc=new google.maps.StreetViewService()}
+  slot.appendChild(PV.el);google.maps.event.trigger(PV.pano,'resize');
+  if(PV.forStop!==st.id){PV.forStop=st.id;lookAt(st)}else svMsg(PV.fail)
+ }).catch(()=>svMsg('ストリートビューを読み込めませんでした。通信と「ストリートビューの設定」を確かめてください。'))}
+function lookAt(st){
+ PV.svc.getPanorama({location:{lat:st.lat,lng:st.lng},radius:120,preference:'nearest',source:'outdoor'}).then(({data})=>{
+  const ll=data.location.latLng,h=bearing({lat:ll.lat(),lng:ll.lng()},st);
+  PV.home={pano:data.location.pano,heading:h};
+  PV.pano.setPano(data.location.pano);PV.pano.setPov({heading:h,pitch:0});PV.pano.setVisible(true);svMsg(PV.fail)
+ }).catch(()=>{PV.pano.setVisible(false);svMsg(PV.fail||'この場所の近くには、ストリートビューの画像がありません。')})}
+function svAct(v){
+ if(!PV.pano)return;const pov=PV.pano.getPov();svMsg(PV.fail);
+ if(v==='left'||v==='right')PV.pano.setPov({heading:(pov.heading+(v==='left'?-45:45)+360)%360,pitch:0});
+ else if(v==='reset'&&PV.home){PV.pano.setPano(PV.home.pano);PV.pano.setPov({heading:PV.home.heading,pitch:0})}
+ else if(v==='fwd'){const links=PV.pano.getLinks()||[];let best=null,bd=999;
+  links.forEach(l=>{const d=Math.abs(((l.heading-pov.heading+540)%360)-180);if(d<bd){bd=d;best=l}});
+  if(best&&bd<=100){PV.pano.setPano(best.pano);PV.pano.setPov({heading:best.heading,pitch:0})}
+  else svMsg('この向きには進めません。「左を見る」「右を見る」で向きを変えてください。')}}
+function vKey(){
+ const k=getKey();
+ return `<div class="card"><p class="eyebrow">今の状態</p><p class="how" style="margin:0">${k?'設定済み（末尾 …'+esc(k.slice(-4))+'）':'まだ設定していません'}</p></div>
+ <div class="card"><label class="eyebrow" for="gkey">Googleの鍵（APIキー）</label>
+ <input id="gkey" type="text" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="AIza で始まる文字列">
+ <p class="note">鍵は、このiPhoneの中だけに保存します。公開場所やプログラムには入りません。チャットには貼らないでください。</p></div>
+ <button class="btn main" data-act="keysave" type="button">保存する</button>
+ ${k?`<button class="btn" data-act="keydel" type="button">鍵を消す</button>`:''}
+ <button class="btn" data-act="view:list" type="button">旅程に戻る</button>
+ <p class="note">この機能はGoogleマップを使います。利用には、Googleの<a href="https://cloud.google.com/maps-platform/terms" target="_blank" rel="noopener">利用規約</a>と<a href="https://policies.google.com/privacy" target="_blank" rel="noopener">プライバシーポリシー</a>が適用されます。</p>`}
+
 /* ===== 部品 ===== */
 function phrase(p){const i=SAY.push(p[1])-1;return `<div class="card phrase"><p class="ja">${p[0]}</p><p class="say">${p[1]}</p><p class="kana">${p[2]}</p>
 <button class="btn" data-act="say:${i}" type="button">音を聞く</button>
@@ -202,6 +258,7 @@ function timeline(edit){
 function vTrip(){
  if(S.view==='add')return vAdd();
  if(S.view==='pv')return vPreview();
+ if(S.view==='key')return vKey();
  if(S.view==='edit')return `<p class="note">順番を変えると、歩く時間はアプリが計算し直します。</p>${timeline(true)}
   <button class="btn main" data-act="view:list" type="button">これで決める</button><button class="btn" data-act="reset" type="button">見本の旅程に戻す</button>`;
  const pts=S.stops.slice(0,-1).map((s,i)=>P(s,i===S.idx));
@@ -212,7 +269,8 @@ function vTrip(){
  ${timeline(false)}
  <button class="btn soft" data-act="view:add" type="button">行きたい場所を足す</button>
  <button class="btn" data-act="view:edit" type="button">順番を直す・場所を外す</button>
- <h2>これから作る機能</h2><div class="soon">アプリの中のストリートビュー<em>次の段階</em></div><div class="soon">旅の準備（保存と点検）<em>段階4</em></div><div class="soon">思い出アルバム<em>段階5</em></div>
+ <h2>これから作る機能</h2><div class="soon">旅の準備（保存と点検）<em>段階4</em></div><div class="soon">思い出アルバム<em>段階5</em></div>
+ <button class="btn" data-act="view:key" type="button">ストリートビューの設定<small>${getKey()?'設定済み':'まだ設定していません'}</small></button>
  <p class="note">今の版：${VERSION}</p><button class="btn" data-act="update" type="button">最新版に更新する</button>`}
 function vAdd(){
  let h=`<div class="card"><label class="eyebrow" for="q">行きたい場所の名前を入れてください</label>
@@ -226,12 +284,24 @@ function vAdd(){
  return h+`<button class="btn" data-act="view:list" type="button">旅程に戻る</button>`}
 function vPreview(){
  const N=S.stops.length,i=S.pv,st=S.stops[i],pr=S.stops[i-1],mv=leg(i),c=PH[catOf(st)];
- return `${placeCard(`下見 ${i+1} / ${N}`,st,`<p class="step-sub">${esc(st.look||st.desc||'')}</p>${mv?`<p class="note" style="margin-top:8px">前の場所から：${legShort(mv)}</p>`:''}${pr?legMap(pr,st):mapBox([P(st,true)],null)}`)}
+ const inApp=!!getKey()&&online();SVSTOP=inApp?st:null;
+ const info=`<p class="step-sub">${esc(st.look||st.desc||'')}</p>${mv?`<p class="note" style="margin-top:8px">前の場所から：${legShort(mv)}</p>`:''}`;
+ const moves=`${i<N-1?`<button class="btn main" data-act="pv:1" type="button">次の場所へ</button>`:`<div class="card"><p class="how" style="margin:0">下見が終わりました</p><p class="step-sub">当日は「今日」から道案内を始めます。</p></div>`}
+ ${i>0?`<button class="btn" data-act="pv:-1" type="button">前の場所へ</button>`:''}`;
+ if(inApp)return `${placeCard(`下見 ${i+1} / ${N}`,st,info)}
+ <div class="card"><div id="panoSlot"></div><p class="note" id="panoMsg" role="status"></p>
+ <div class="svbtns"><button class="btn" data-act="sv:left" type="button">左を見る</button><button class="btn" data-act="sv:right" type="button">右を見る</button>
+ <button class="btn soft" data-act="sv:fwd" type="button">少し前へ進む</button><button class="btn" data-act="sv:reset" type="button">最初の向きに戻す</button></div>
+ <p class="note" style="margin-top:8px">指でなぞっても、向きを変えられます。</p></div>
+ ${moves}
+ <button class="btn" data-act="talk:${catOf(st)}" type="button">ここで使うひとこと（${c.t}）</button>
+ <button class="btn" data-act="view:list" type="button">下見を終えて旅程に戻る</button>`;
+ return `${placeCard(`下見 ${i+1} / ${N}`,st,info+(pr?legMap(pr,st):mapBox([P(st,true)],null)))}
  <a class="btn main" href="${gPano(st)}" target="_blank" rel="noopener">ストリートビューで見回す<small>別の画面で開きます。見たら戻ってください</small></a>
+ ${getKey()?`<p class="note">通信がないので、アプリの中のストリートビューは使えません。</p>`:`<p class="note">設定をすると、アプリの中でストリートビューを見られます。「旅程」のいちばん下にあります。</p>`}
  ${mv&&mv.mode==='walk'?`<a class="btn" href="${gRoute(pr.q,st.q,'walking')}" target="_blank" rel="noopener">ここまでの道をGoogleマップで見る</a>`:''}
  <button class="btn" data-act="talk:${catOf(st)}" type="button">ここで使うひとこと（${c.t}）</button>
- ${i<N-1?`<button class="btn soft" data-act="pv:1" type="button">次の場所へ</button>`:`<div class="card"><p class="how" style="margin:0">下見が終わりました</p><p class="step-sub">当日は「今日」から道案内を始めます。</p></div>`}
- ${i>0?`<button class="btn" data-act="pv:-1" type="button">前の場所へ</button>`:''}
+ ${moves.replace('btn main','btn soft')}
  <button class="btn" data-act="view:list" type="button">下見を終えて旅程に戻る</button>`}
 
 /* ===== 話す、緊急、帰る ===== */
@@ -257,9 +327,9 @@ function vHome(){
  <button class="btn" data-act="closehome" type="button">元の画面に戻る</button>`}
 
 function render(top){
- SAY=[];MAPCFG=null;CUR=null;
+ SAY=[];MAPCFG=null;CUR=null;SVSTOP=null;if(PV.el&&PV.el.parentNode)PV.el.parentNode.removeChild(PV.el);
  const on=online();
- const titles={today:'今日',trip:{list:'旅程',add:'場所を足す',edit:'順番を直す',pv:'下見の旅'}[S.view]||'旅程',talk:'話す',sos:'緊急カード'};
+ const titles={today:'今日',trip:{list:'旅程',add:'場所を足す',edit:'順番を直す',pv:'下見の旅',key:'下見の設定'}[S.view]||'旅程',talk:'話す',sos:'緊急カード'};
  $('title').textContent=S.home?'ホテルへ帰る':titles[S.tab];
  $('net').className='net'+(on?'':' off');
  $('net').innerHTML=`<i></i>${on?'通信あり':'通信なし'}`;
@@ -270,7 +340,7 @@ function render(top){
  if(S.big){b.className='show';b.innerHTML=`<p class="b-ja">${esc(S.big.ja)}</p><p class="b-en">${esc(S.big.en)}</p>${S.big.addr?`<p class="b-en" style="font-size:30px">${esc(S.big.addr)}</p>`:''}<button class="btn" data-act="closebig" type="button">閉じる</button>`}
  else{b.className='';b.innerHTML=''}
  if(top)$('main').scrollTop=0;
- drawMap();save();
+ drawMap();if(SVSTOP)mountPano(SVSTOP);save();
 }
 
 /* ===== 端末機能：音声、場所探し ===== */
@@ -301,6 +371,9 @@ document.addEventListener('click',e=>{
  const el=e.target.closest('[data-act]');if(!el||el.disabled)return;
  const [a,v]=el.dataset.act.split(':');let top=true;
  if(a==='update'){el.textContent='更新しています…';(async()=>{try{if('serviceWorker' in navigator){const r=await navigator.serviceWorker.getRegistration();if(r)await r.update()}if(window.caches){const ks=await caches.keys();await Promise.all(ks.map(k=>caches.delete(k)))}}catch(err){}location.reload()})();return}
+ if(a==='sv'){svAct(v);return}
+ if(a==='keysave'){const k=($('gkey').value||'').trim();if(!k){S.msg='鍵を入れてください。';render(false);return}try{localStorage.setItem(GKEY,k)}catch(err){}S.view='list';S.msg='';save();location.reload();return}
+ if(a==='keydel'){try{localStorage.removeItem(GKEY)}catch(err){}save();location.reload();return}
  if(a==='refit'){if(FIT)try{FIT()}catch(err){}return}
  S.msg='';
  const resetWalk=()=>{S.idx=1;S.phase='next';S.step=0};

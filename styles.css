@@ -92,3 +92,13 @@ nav{padding-bottom:env(safe-area-inset-bottom)}
 .pin.main{background:#0b5d7a;color:#fff;border-color:#fff;width:44px;height:44px;margin:-2px}
 .leaflet-container a{color:#0b5d7a}
 .leaflet-bar a{width:40px!important;height:40px!important;line-height:40px!important;font-size:24px!important}
+
+/* アプリの中のストリートビュー */
+.pano{height:330px;border-radius:10px;overflow:hidden;background:#1d2a30}
+#panoSlot{min-height:330px;border-radius:10px;background:var(--sea-soft)}
+.svbtns{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
+.svbtns .btn{min-height:60px;font-size:19px}
+input[type=text]{width:100%;font:500 19px/1.4 var(--en);color:var(--ink);background:var(--paper);border:2px solid var(--line);border-radius:12px;padding:12px;margin:6px 0}
+input[type=text]:focus-visible{outline:4px solid var(--home);outline-offset:2px}
+.note a{color:var(--sea)}
+.net{white-space:nowrap;flex:none}
