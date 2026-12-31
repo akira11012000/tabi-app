@@ -47,7 +47,7 @@ const SOS=[
 ];
 
 /* ===== 状態 ===== */
-const VERSION='試作 0.2';
+const VERSION='試作 0.3';
 const KEY='tabi-v2';
 const clone=o=>JSON.parse(JSON.stringify(o));
 let S={tab:'today',idx:1,phase:'next',step:0,sim:false,cat:'ask',big:null,home:false,msg:'',
@@ -62,6 +62,9 @@ const enc=encodeURIComponent;
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const online=()=>navigator.onLine!==false&&!S.sim;
 const gWalk=q=>'https://www.google.com/maps/dir/?api=1&destination='+enc(q)+'&travelmode=walking&dir_action=navigate';
+/* 現在地が行き先の近くにあれば現在地から案内。遠ければ、前の場所を起点にした道順を開く */
+const gNav=(st,pr)=>nearTo(st)||!pr||pr.q===st.q?gWalk(st.q):gRoute(pr.q,st.q,'walking');
+const navNote=(st,pr)=>nearTo(st)||!pr||pr.q===st.q?'現在地から案内します':`「${esc(pr.ja)}」からの道順を表示します`;
 const gRoute=(a,b,mode)=>'https://www.google.com/maps/dir/?api=1&origin='+enc(a)+'&destination='+enc(b)+'&travelmode='+mode;
 const gPano=s=>'https://www.google.com/maps/@?api=1&map_action=pano&viewpoint='+s.lat+','+s.lng;
 const gFind=q=>'https://www.google.com/maps/search/?api=1&query='+enc(q);
@@ -173,7 +176,7 @@ function vToday(){
   if(mv.mode==='far')return head+(on?`<a class="btn main" href="${gRoute(pr.q,st.q,'transit')}" target="_blank" rel="noopener">Googleマップで行き方を開く<small>電車やバスの案内が出ます</small></a>`:
    `<p class="note">通信がないので、電車やバスの案内は出せません。方向と距離だけを表示します。</p>${arrow(mv,st)}`)+
    `<button class="btn soft" data-act="arrive" type="button">着きました</button><button class="btn" data-act="talk:subway" type="button">駅で使うひとこと</button><button class="btn" data-act="back" type="button">やめて戻る</button>`;
-  if(on)return head+`<a class="btn main" href="${gWalk(st.q)}" target="_blank" rel="noopener">Googleマップの案内を開く<small>行き先は入力済みです</small></a>
+  if(on)return head+`<a class="btn main" href="${gNav(st,pr)}" target="_blank" rel="noopener">Googleマップの案内を開く<small>${navNote(st,pr)}</small></a>
    <p class="note">着いたらこの画面に戻り、下の「着きました」を押してください。</p>
    <button class="btn soft" data-act="arrive" type="button">着きました</button><button class="btn" data-act="back" type="button">やめて戻る</button>`;
   return `<p class="note">通信がないので、アプリの案内を表示しています。${mv.steps?'道順は例です。':'曲がり角の案内はありません。'}</p>
@@ -243,10 +246,10 @@ function vSos(){
  <div class="card"><p class="eyebrow">ホテルの住所</p><p class="addr">${esc(S.stops[0].en)}<br>${esc(S.stops[0].addr)}</p></div>`}
 function vHome(){
  const h=S.stops[0],i=SAY.push('Please take me to this hotel.')-1,mv={b:0,m:0};
- const gps=nearTo(h);
+ const gps=nearTo(h),from=(()=>{const N=S.stops.length;let f=S.stops[Math.min(S.idx,N)-1];if(f.q===h.q)f=S.stops[Math.min(S.idx,N-1)];return f})();
  return `<div class="card"><p class="eyebrow">ホテルへ帰る</p><p class="addr">${esc(h.en)}<br>${esc(h.addr)}</p>${mapBox([P(h,true)],null)}</div>
  ${gps?arrow(mv,h):''}
- ${online()?`<a class="btn main" href="${gWalk(h.q)}" target="_blank" rel="noopener">Googleマップで帰り道を開く<small>行き先は入力済みです</small></a>`:`<p class="note">通信がないので、Googleマップの案内は開けません。下のカードを人に見せてください。</p>`}
+ ${online()?`<a class="btn main" href="${gNav(h,from)}" target="_blank" rel="noopener">Googleマップで帰り道を開く<small>${navNote(h,from)}</small></a>`:`<p class="note">通信がないので、Googleマップの案内は開けません。下のカードを人に見せてください。</p>`}
  ${gps?'':geoBar()}
  <div class="card phrase"><p class="ja">このホテルまでお願いします（タクシーで見せる）</p><p class="say">Please take me to this hotel.</p>
  <button class="btn soft" data-act="showhotel:${i}" type="button">住所と一緒に大きく見せる</button></div>
