@@ -47,7 +47,10 @@ const SOS=[
 ];
 
 /* ===== 状態 ===== */
-const VERSION='試作 0.16';
+const VERSION='試作 0.17';
+/* 中継サーバーの場所。入れると、AIの鍵と地図の鍵をサーバーが預かり、機器ごとの鍵の入力が要らなくなる */
+const RELAY='';
+let RELAYMODEL='';
 /* アプリの種類：同じ中身を、設定で切り替える。?app=jp で国内旅行版（言葉の機能なし）、指定なしで海外旅行版 */
 const APP=new URLSearchParams(location.search).get('app')==='jp'?'jp':'abroad',DOM=APP==='jp';
 const APPNAME=DOM?'国内旅行版':'海外旅行版';
@@ -201,7 +204,7 @@ function runCheck(){
    nearby:(Array.isArray(r.nearby)?r.nearby:[]).map(x=>({ja:String(x.name_ja||'').slice(0,40),q:String(x.search_query||x.name_ja||'').slice(0,80),why:String(x.reason_ja||'').slice(0,200),stay:Math.max(0,Math.min(480,Math.round(+x.stay_min||0))),v:['おすすめ','時間があれば','見送り'].includes(x.verdict)?x.verdict:'時間があれば'})).filter(x=>x.ja).slice(0,5)}};
   render(true)}).catch(e=>{CHK={err:(e&&e.message)||'AIに見てもらえませんでした。もう一度試してください。'};render(true)})}
 function vCheck(){
- if(!aiKey())return `<div class="card"><p class="how" style="margin:0">AIの設定がまだです</p><p class="step-sub">日程の助言には、AIの鍵が必要です。</p></div><button class="btn main" data-act="goaikey" type="button">AIの設定を開く</button><button class="btn" data-act="view:list" type="button">日程に戻る</button>`;
+ if(!aiReady())return `<div class="card"><p class="how" style="margin:0">AIの設定がまだです</p><p class="step-sub">日程の助言には、AIの鍵が必要です。</p></div><button class="btn main" data-act="goaikey" type="button">AIの設定を開く</button><button class="btn" data-act="view:list" type="button">日程に戻る</button>`;
  if(CHK.busy)return `<div class="card"><p class="how" style="margin:0">AIが日程を見ています…</p><p class="step-sub">20秒ほどかかることがあります。</p></div>`;
  if(CHK.err||!CHK.res)return `${CHK.err?`<p class="toast">${esc(CHK.err)}</p>`:''}<button class="btn main" data-act="check" type="button">AIに日程を見てもらう</button><button class="btn" data-act="view:list" type="button">日程に戻る</button>`;
  const r=CHK.res;
@@ -237,7 +240,7 @@ function planAct(a,v){
   else{planBlank('新しい日程');S.view='add';S.q='';S.cands=null;S.msg='新しい日程を作りました。まず、出発点にするホテルや駅を探してください。'}render(true);return true}
  if(a==='metasave'){const p=plan();p.name=($('pname').value||'').trim().slice(0,40)||p.name;p.date=$('pdate').value||'';const t=$('pstart').value||'';
   const ch=okTime(t)&&t!==p.start;if(okTime(t))p.start=t;S.view='list';S.msg='保存しました。'+(ch&&clearTimes()?TIMENOTE:'');render(true);return true}
- if(a==='check'){S.view='check';if(S.stops.length<3){CHK={err:'行きたい場所を1つ以上足してから、AIに見てもらってください。'};render(true)}else if(!aiKey()){CHK={};render(true)}else runCheck();return true}
+ if(a==='check'){S.view='check';if(S.stops.length<3){CHK={err:'行きたい場所を1つ以上足してから、AIに見てもらってください。'};render(true)}else if(!aiReady()){CHK={};render(true)}else runCheck();return true}
  if(a==='applytimes'){const r=CHK.res;if(r&&r.sch){r.sch.forEach((x,i)=>{const st=S.stops[x.i];st.t=x.arrive;st.stay=x.stay;if(i)st.ai={from:S.stops[x.i-1].id,mode:x.mode,min:x.min};else delete st.ai});
    plan().end=r.end||'';S.view='list';S.msg='時間割を日程に入れました。'}render(true);return true}
  if(a==='chkdel'){const i=S.stops.findIndex(s=>s.id===v);if(i>0&&i<S.stops.length-1){const nm=S.stops[i].ja;S.stops.splice(i,1);remark();clearTimes();S.idx=1;S.phase='next';S.step=0;CHK={};S.view='list';S.msg=`「${nm}」を外しました。もう一度AIに見てもらうと、新しい時間割を作れます。`}render(true);return true}
@@ -327,7 +330,11 @@ function drawLeaflet(el){
 /* ===== アプリの中のストリートビュー（Google Maps JavaScript API） =====
    鍵はこの端末だけに保存する。プログラムや公開場所には入れない。 */
 const GKEY='tabi-gkey';
-const getKey=()=>{try{return localStorage.getItem(GKEY)||''}catch(e){return ''}};
+const RMAPS='tabi-rmaps';
+const getKey=()=>{try{return (RELAY&&localStorage.getItem(RMAPS))||localStorage.getItem(GKEY)||''}catch(e){return ''}};
+/* 中継サーバーから地図の鍵を受け取る。次に開いた時にすぐ使えるよう、この端末にも控えておく */
+function relayInit(){if(!RELAY||!navigator.onLine)return;
+ fetch(RELAY+'/config').then(r=>r.ok?r.json():null).then(j=>{if(!j||!j.maps)return;let old='';try{old=localStorage.getItem(RMAPS)||'';localStorage.setItem(RMAPS,j.maps)}catch(e){}if(old!==j.maps)render(false)}).catch(()=>{})}
 const PV={el:null,pano:null,svc:null,forStop:null,home:null,loading:null,fail:''};
 window.gm_authFailure=()=>{PV.fail='Googleの鍵が正しくないか、設定が足りません。「Googleの設定」を見直してください。';svMsg(PV.fail)};
 function svMsg(t){const m=$('panoMsg');if(m)m.textContent=t||''}
@@ -370,6 +377,9 @@ function svAct(v){
   else svMsg('この向きには進めません。「左を見る」「右を見る」で向きを変えてください。')}}
 function vKey(){
  const k=getKey();
+ if(RELAY)return `<div class="card"><p class="eyebrow">今の状態</p><p class="how" style="margin:0">${k?'中継サーバーを使っています':'中継サーバーから、設定を受け取れていません'}</p><p class="step-sub">${k?'地図の鍵はサーバーが預かっています。この端末に鍵を入れる必要はありません。':'通信を確かめて、ページを読み込み直してください。'}</p></div>
+ <button class="btn" data-act="view:list" type="button">旅程に戻る</button>
+ <p class="note">この機能はGoogleマップを使います。利用には、Googleの<a href="https://cloud.google.com/maps-platform/terms" target="_blank" rel="noopener">利用規約</a>と<a href="https://policies.google.com/privacy" target="_blank" rel="noopener">プライバシーポリシー</a>が適用されます。</p>`;
  return `<div class="card"><p class="eyebrow">今の状態</p><p class="how" style="margin:0">${k?'設定済み（末尾 …'+esc(k.slice(-4))+'）':'まだ設定していません'}</p></div>
  <div class="card"><label class="eyebrow" for="gkey">Googleの鍵（APIキー）</label>
  <input id="gkey" type="text" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="AIza で始まる文字列">
@@ -468,7 +478,7 @@ function vTrip(){
  <div class="mapbtns"><button data-act="view:meta" type="button">名前・日付・時刻</button><button data-act="view:plans" type="button">日程の一覧</button></div></div>`;
  const foot=`<h2>設定</h2>
  <button class="btn" data-act="view:key" type="button">Googleの設定<small>${getKey()?'設定済み：地図、場所探し、ストリートビューにGoogleを使います':'まだ設定していません'}</small></button>
- <button class="btn" data-act="goaikey" type="button">AIの設定<small>${aiKey()?'設定済み':'まだ設定していません'}</small></button>
+ <button class="btn" data-act="goaikey" type="button">AIの設定<small>${RELAY?'設定は要りません（中継サーバーを使います）':aiKey()?'設定済み':'まだ設定していません'}</small></button>
  <a class="btn" href="${DOM?'./':'./?app=jp'}">${DOM?'海外旅行版を開く':'国内旅行版を開く'}<small>日程は、版ごとに別々に保存されます</small></a>
  <p class="note">今の版：${VERSION}（${APPNAME}）</p><button class="btn" data-act="update" type="button">最新版に更新する</button>`;
  if(N<2)return head+`<div class="card"><p class="how" style="margin:0">まだ場所がありません</p><p class="step-sub">まず、出発点にするホテルや駅を決めます。</p></div>
@@ -519,6 +529,7 @@ function vPreview(){
    鍵はこの端末だけに保存する。呼び出しは aiCall にまとめてあり、あとで中継サーバー経由に差し替えられる。 */
 const AIKEY='tabi-aikey',AIMODEL='tabi-aimodel',AIBASE='https://generativelanguage.googleapis.com/v1beta/';
 const aiKey=()=>{try{return localStorage.getItem(AIKEY)||''}catch(e){return ''}};
+const aiReady=()=>!!RELAY||!!aiKey();
 const aiModel=()=>{try{return localStorage.getItem(AIMODEL)||''}catch(e){return ''}};
 function aiErr(status,body){
  const m=body&&body.error&&body.error.message?String(body.error.message).slice(0,160):'';
@@ -538,7 +549,16 @@ async function aiPickModel(){
  if(!ok.length)throw new Error('この鍵で使えるAIのモデルが見つかりませんでした。');
  try{localStorage.setItem(AIMODEL,ok[0])}catch(e){}
  return ok[0]}
+function aiParse(j){
+ const text=(((j.candidates||[])[0]||{}).content||{}).parts;
+ const out=(text||[]).filter(p=>p&&typeof p.text==='string'&&!p.thought).map(p=>p.text).join('');
+ const a=out.indexOf('{'),b=out.lastIndexOf('}');
+ if(a<0||b<=a)throw new Error('AIの返事を読み取れませんでした。もう一度試してください。');
+ try{return JSON.parse(out.slice(a,b+1))}catch(e){throw new Error('AIの返事を読み取れませんでした。もう一度試してください。')}}
 async function aiCall(parts,retry,maxTok){
+ if(RELAY){let r;try{r=await fetch(RELAY+'/ai',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({parts,maxTok:maxTok||1200})})}catch(e){throw new Error('中継サーバーに接続できませんでした。通信を確かめて、もう一度試してください。')}
+  const j=await r.json().catch(()=>null);if(!r.ok)throw new Error(r.status===429?aiErr(429,j):r.status===403?'このアプリの場所からは、中継サーバーを使えません。':'AIに接続できませんでした。'+(j&&j.error&&j.error.message?'（'+String(j.error.message).slice(0,160)+'）':''));
+  if(j&&j._model)RELAYMODEL=j._model;return aiParse(j)}
  if(!aiKey())throw new Error('AIの設定がまだです。');
  const model=aiModel()||await aiPickModel();
  const r=await fetch(AIBASE+'models/'+model+':generateContent',{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':aiKey()},
@@ -546,11 +566,7 @@ async function aiCall(parts,retry,maxTok){
  const j=await r.json().catch(()=>null);
  if(r.status===404&&!retry){try{localStorage.removeItem(AIMODEL)}catch(e){}return aiCall(parts,true,maxTok)}
  if(!r.ok)throw new Error(aiErr(r.status,j));
- const text=(((j.candidates||[])[0]||{}).content||{}).parts;
- const out=(text||[]).filter(p=>p&&typeof p.text==='string'&&!p.thought).map(p=>p.text).join('');
- const a=out.indexOf('{'),b=out.lastIndexOf('}');
- if(a<0||b<=a)throw new Error('AIの返事を読み取れませんでした。もう一度試してください。');
- try{return JSON.parse(out.slice(a,b+1))}catch(e){throw new Error('AIの返事を読み取れませんでした。もう一度試してください。')}}
+ return aiParse(j)}
 
 /* 録音：止めたら 16kHz・モノラルの WAV に直して送る（機種による形式の違いをなくすため） */
 const REC={mr:null,chunks:[],stream:null,timer:null,cb:null};
@@ -612,8 +628,12 @@ function transPrompt(dir,hasAudio,text){
 Answer with ONE JSON object only: {"out": the English sentence, "kana": how to read it in katakana}`
  :`A local person spoke to a Japanese traveler in English. Their words are ${hasAudio?'in the attached audio recording':'this text: '+JSON.stringify(text)}.
 Answer with ONE JSON object only: {"heard": what they said in English (empty string if nothing can be heard), "out": a short, plain Japanese translation in polite form}`}
-function aiGate(){return aiKey()?'':`<div class="card"><p class="how" style="margin:0">AIの設定がまだです</p><p class="step-sub">英会話の練習と翻訳には、AIの鍵が必要です。</p></div><button class="btn main" data-act="tv:aikey" type="button">AIの設定を開く</button>`}
+function aiGate(){return aiReady()?'':`<div class="card"><p class="how" style="margin:0">AIの設定がまだです</p><p class="step-sub">英会話の練習と翻訳には、AIの鍵が必要です。</p></div><button class="btn main" data-act="tv:aikey" type="button">AIの設定を開く</button>`}
 function vAiKey(){
+ if(RELAY)return `<div class="card"><p class="eyebrow">今の状態</p><p class="how" style="margin:0">中継サーバーを使っています</p><p class="step-sub">AIの鍵はサーバーが預かっています。この端末に鍵を入れる必要はありません。</p>${RELAYMODEL?`<p class="note">使うモデル：${esc(RELAYMODEL)}</p>`:''}</div>
+ <button class="btn main" data-act="aitest" type="button" ${T.busy?'disabled':''}>${T.busy?'確かめています…':'接続を確かめる'}</button>
+ <button class="btn" data-act="tv:home" type="button">${DOM?'「旅」に戻る':'「話す」に戻る'}</button>
+ <p class="note">無料枠では、入力した内容がGoogleのサービス改善に使われることがあります。本名、住所、病気など、個人的なことは話さないでください。</p>`;
  const k=aiKey();
  return `<div class="card"><p class="eyebrow">今の状態</p><p class="how" style="margin:0">${k?'設定済み（末尾 …'+esc(k.slice(-4))+'）':'まだ設定していません'}</p>${k&&aiModel()?`<p class="note">使うモデル：${esc(aiModel())}</p>`:''}</div>
  <div class="card"><label class="eyebrow" for="aikey">AIの鍵（Gemini API キー）</label>
@@ -692,8 +712,8 @@ function aiAct(a,v,el){
   try{localStorage.setItem(AIKEY,k);localStorage.removeItem(AIMODEL)}catch(e){}S.msg='AIの鍵を保存しました。「接続を確かめる」を押してください。';render(true);return true}
  if(a==='aidel'){try{localStorage.removeItem(AIKEY);localStorage.removeItem(AIMODEL)}catch(e){}S.msg='AIの鍵を消しました。';render(true);return true}
  if(a==='aitest'){T.busy=true;S.msg='';render(false);
-  aiPickModel().then(()=>aiCall([{text:'Answer with ONE JSON object only: {"ok": true, "hello": a five-word friendly greeting in English}'}]))
-   .then(r=>{T.busy=false;S.msg='AIにつながりました。モデル：'+aiModel()+'。返事：'+String(r.hello||'').slice(0,60);render(true)})
+  (RELAY?Promise.resolve():aiPickModel()).then(()=>aiCall([{text:'Answer with ONE JSON object only: {"ok": true, "hello": a five-word friendly greeting in English}'}]))
+   .then(r=>{T.busy=false;S.msg='AIにつながりました。モデル：'+(RELAY?RELAYMODEL:aiModel())+'。返事：'+String(r.hello||'').slice(0,60);render(true)})
    .catch(e=>{T.busy=false;S.msg=(e&&e.message)||'AIに接続できませんでした。';render(true)});return true}
  return false}
 
@@ -716,7 +736,7 @@ function vTalk(){
  <h2>ひとこと集</h2>
  <div class="chips">${Object.keys(PH).map(k=>`<button class="chip ${k===S.cat?'on':''}" data-act="cat:${k}" type="button">${PH[k].t}</button>`).join('')}</div>
  <p class="note">英文は下書きです。確認が済むまで実際には使わないでください。</p>${PH[S.cat].p.map(phrase).join('')}
- <button class="btn" data-act="tv:aikey" type="button">AIの設定<small>${aiKey()?'設定済み':'まだ設定していません'}</small></button>`}
+ <button class="btn" data-act="tv:aikey" type="button">AIの設定<small>${RELAY?'設定は要りません（中継サーバーを使います）':aiKey()?'設定済み':'まだ設定していません'}</small></button>`}
 function vSos(){
  if(DOM)return vSosJp();
  return `<div class="card alert"><p class="eyebrow">アメリカの緊急電話（警察・救急・消防）</p><p class="tel">911</p><p class="note">この試作から電話はかかりません。</p></div>
@@ -889,5 +909,5 @@ if(DOM){const tb=document.querySelector('.tab[data-act="tab:talk"]');if(tb)tb.re
  document.querySelector('.homebar .btn').textContent='出発点へ帰る'}
 document.title='旅のしおり '+APPNAME+'（試作）';
 {const mt=document.querySelector('meta[name="apple-mobile-web-app-title"]');if(mt)mt.setAttribute('content',DOM?'旅のしおり 国内':'旅のしおり 海外')}
-render(true);
+render(true);relayInit();
 if('serviceWorker' in navigator)window.addEventListener('load',()=>{navigator.serviceWorker.register('sw.js').catch(()=>{})});
