@@ -47,7 +47,7 @@ const SOS=[
 ];
 
 /* ===== 状態 ===== */
-const VERSION='試作 0.13';
+const VERSION='試作 0.14';
 const KEY='tabi-v2';
 const clone=o=>JSON.parse(JSON.stringify(o));
 let S={tab:'today',idx:1,phase:'next',step:0,sim:false,cat:'ask',big:null,home:false,msg:'',
@@ -142,8 +142,12 @@ function makeLocal(mine){
  else{S.tab='today';S.view='list';S.msg='今いる場所のまわりに、試しコースを作りました。'}}
 
 /* ===== 地図（OpenStreetMap） ===== */
-let MAPCFG=null,LMAP=null,DOT=null,FIT=null;
-function mapBox(pts,line){MAPCFG={pts,line};return `<div class="mapwrap"><div class="lmap" id="map"></div><button class="maplink" data-act="refit" type="button">地図を元の位置に戻す</button>${getKey()?'':`<p class="note">この画面にはGoogleの設定がまだないので、別の地図を表示しています。</p><button class="btn" data-act="gokey" type="button">Googleの設定を開く</button>`}</div>`}
+let MAPCFG=null,LMAP=null,DOT=null,FIT=null,MAPMOVE=false;
+/* 地図はふだん固定し、指でなぞっても画面が送れるようにする。動かしたい時だけ切り替える */
+function setMapMove(on){MAPMOVE=on;
+ try{if(LMAP){LMAP.dragging[on?'enable':'disable']();LMAP.touchZoom[on?'enable':'disable']()}else if(GM.map)GM.map.setOptions({gestureHandling:on?'greedy':'none'})}catch(e){}
+ const b=$('mapMove'),h=$('mapHint');if(b){b.textContent=on?'地図を固定する':'地図を動かす';b.classList.toggle('on',on)}if(h)h.hidden=!on}
+function mapBox(pts,line){MAPCFG={pts,line};return `<div class="mapwrap"><div class="lmap" id="map"></div><div class="mapbtns"><button id="mapMove" data-act="mapmove" type="button">地図を動かす</button><button data-act="refit" type="button">元の位置に戻す</button></div><p class="note" id="mapHint" hidden>地図を指で動かせます。画面を送る時は、地図の外を触ってください。</p>${getKey()?'':`<p class="note">この画面にはGoogleの設定がまだないので、別の地図を表示しています。</p><button class="btn" data-act="gokey" type="button">Googleの設定を開く</button>`}</div>`}
 const P=(st,main)=>({lat:st.lat,lng:st.lng,mark:st.mark,main});
 /* 鍵がある時は Google の地図、ない時は OpenStreetMap の地図を使う。
    Google で探した場所は Google の地図にだけ表示する（Googleの決まり） */
@@ -165,6 +169,7 @@ function drawGoogle(el,cfg){
    GM.map=new g.Map(GM.el,{center:{lat:cfg.pts[0].lat,lng:cfg.pts[0].lng},zoom:15,disableDefaultUI:true,zoomControl:true,gestureHandling:'greedy',clickableIcons:false})}
   el.textContent='';el.classList.remove('nomap');el.appendChild(GM.el);
   GM.items.forEach(o=>o.setMap(null));GM.items=[];g.event.clearListeners(GM.map,'click');
+  MAPMOVE=!!cfg.pick;GM.map.setOptions({gestureHandling:MAPMOVE?'greedy':'none'});
   const m=GM.map,bounds=new g.LatLngBounds(),dotIcon=(fill,stroke,scale)=>({path:g.SymbolPath.CIRCLE,scale,fillColor:fill,fillOpacity:1,strokeColor:stroke,strokeWeight:3});
   if(cfg.line)GM.items.push(new g.Polyline({map:m,path:cfg.line.map(p=>({lat:p[0],lng:p[1]})),strokeOpacity:0,icons:[{icon:{path:'M 0,-1 0,1',strokeOpacity:1,strokeColor:'#0b5d7a',scale:3},offset:'0',repeat:'14px'}]}));
   cfg.pts.forEach(p=>{const pos={lat:p.lat,lng:p.lng};bounds.extend(pos);
@@ -183,7 +188,8 @@ function drawGoogle(el,cfg){
 function drawLeaflet(el){
  if(!window.L)return;
  try{
-  const m=L.map(el,{zoomControl:true,scrollWheelZoom:false});
+  MAPMOVE=!!MAPCFG.pick;
+  const m=L.map(el,{zoomControl:true,scrollWheelZoom:false,dragging:MAPMOVE,touchZoom:MAPMOVE,doubleClickZoom:false});
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).addTo(m);
   const ll=[];
   if(MAPCFG.pick){PICKM=null;m.on('click',e=>{PICK={lat:e.latlng.lat,lng:e.latlng.lng};
@@ -262,6 +268,8 @@ function vPick(){
  MAPCFG={pick:true,center:[c.lat,c.lng],pts:S.stops.slice(0,-1).map(s=>P(s,false))};
  return `<p class="note">地図を指で動かし、行きたい場所を<b>1回押して</b>ください。印が付きます。押し直すと、印が移ります。</p>
  <div class="lmap tall" id="map"></div>
+ <div class="mapbtns"><button id="mapMove" class="on" data-act="mapmove" type="button">地図を固定する</button><button data-act="refit" type="button">元の位置に戻す</button></div>
+ <p class="note" id="mapHint">地図を指で動かせます。画面を送る時は、地図の外を触るか、「地図を固定する」を押してください。</p>
  <p class="toast" id="pickMsg" role="status">まだ場所を押していません。</p>
  <div class="card"><label class="eyebrow" for="pname">場所の名前（自分が分かる名前で構いません）</label>
  <input id="pname" type="text" autocomplete="off" placeholder="例：待ち合わせの店"></div>
@@ -688,6 +696,7 @@ document.addEventListener('click',e=>{
  if(a==='keydel'){try{localStorage.removeItem(GKEY)}catch(err){}save();location.reload();return}
  if(a==='pickadd'){const pm=$('pickMsg');if(!PICK){if(pm)pm.textContent='先に、地図で場所を1回押してください。';$('map').scrollIntoView({block:'center'});return}
   const nm=($('pname').value||'').trim()||'地図で選んだ場所';const after=addStop({k:'sight',ja:nm,en:nm,lat:PICK.lat,lng:PICK.lng,desc:'地図で選んだ場所'});PICK=null;S.view='list';S.msg=`「${nm}」を「${after}」の次に足しました。`;render(true);return}
+ if(a==='mapmove'){setMapMove(!MAPMOVE);return}
  if(a==='refit'){if(FIT)try{FIT()}catch(err){}return}
  S.msg='';
  if(aiAct(a,v,el))return;
