@@ -47,7 +47,7 @@ const SOS=[
 ];
 
 /* ===== 状態 ===== */
-const VERSION='試作 0.11';
+const VERSION='試作 0.12';
 const KEY='tabi-v2';
 const clone=o=>JSON.parse(JSON.stringify(o));
 let S={tab:'today',idx:1,phase:'next',step:0,sim:false,cat:'ask',big:null,home:false,msg:'',
@@ -608,7 +608,25 @@ function render(top){
 }
 
 /* ===== 端末機能：音声、場所探し ===== */
-function speak(t){try{if(!('speechSynthesis' in window))throw 0;speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.lang='en-US';u.rate=.85;speechSynthesis.speak(u)}catch(e){S.msg='この端末では音が出ません。'}}
+/* 読み上げ。iPhoneでは、止める命令の直後に話させると無音になることがあるので、話している時だけ止める */
+let UTT=null,SPT=null;
+function speak(t){
+ const ss=window.speechSynthesis;
+ if(!ss||!window.SpeechSynthesisUtterance){S.msg='この端末では音が出ません。';return}
+ try{
+  if(ss.speaking||ss.pending)ss.cancel();
+  if(ss.paused)ss.resume();
+  const u=new SpeechSynthesisUtterance(t);u.lang='en-US';u.rate=.85;u.volume=1;
+  const vs=ss.getVoices()||[],v=vs.find(x=>x.lang==='en-US'&&x.localService)||vs.find(x=>/^en[-_]US/i.test(x.lang))||vs.find(x=>/^en/i.test(x.lang));
+  if(v)u.voice=v;
+  let started=false;clearTimeout(SPT);
+  u.onstart=()=>{started=true};
+  u.onerror=()=>{started=true;speakNote('音を出せませんでした。もう一度押してください。')};
+  UTT=u;ss.speak(u);
+  SPT=setTimeout(()=>{if(!started)speakNote('音が出ない時は、iPhoneの横の消音スイッチと、音量を確かめてください。')},2500);
+ }catch(e){S.msg='この端末では音が出ません。'}}
+function speakNote(t){const m=$('main');if(!m)return;let p=$('spNote');if(!p){p=document.createElement('p');p.id='spNote';p.className='toast';p.setAttribute('role','status');m.insertBefore(p,m.firstChild)}p.textContent=t;m.scrollTop=0}
+try{if(window.speechSynthesis)speechSynthesis.getVoices()}catch(e){}
 const box=()=>{const c=S.stops[0],w=.35,h=.3;return [c.lng-w,c.lat+h,c.lng+w,c.lat-h].map(x=>x.toFixed(4)).join(',')}; /* 出発点のまわりを優先 */
 function kindOf(c,t){
  if(t==='cafe')return 'cafe';if(['restaurant','fast_food','food_court','bar','pub'].includes(t))return 'meal';
