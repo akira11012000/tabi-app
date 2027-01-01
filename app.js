@@ -47,9 +47,9 @@ const SOS=[
 ];
 
 /* ===== 状態 ===== */
-const VERSION='試作 0.18';
+const VERSION='試作 0.19';
 /* 中継サーバーの場所。入れると、AIの鍵と地図の鍵をサーバーが預かり、機器ごとの鍵の入力が要らなくなる */
-const RELAY='';
+const RELAY='https://tabi-relay.golfpocketcoach.workers.dev';
 let RELAYMODEL='';
 /* アプリの種類：同じ中身を、設定で切り替える。?app=jp で国内旅行版（言葉の機能なし）、指定なしで海外旅行版 */
 const APP=new URLSearchParams(location.search).get('app')==='jp'?'jp':'abroad',DOM=APP==='jp';
@@ -333,11 +333,8 @@ const GKEY='tabi-gkey';
 const RMAPS='tabi-rmaps';
 const getKey=()=>{try{return (RELAY&&localStorage.getItem(RMAPS))||localStorage.getItem(GKEY)||''}catch(e){return ''}};
 /* 中継サーバーから地図の鍵を受け取る。次に開いた時にすぐ使えるよう、この端末にも控えておく */
-function relayInit(){if(!RELAY)return;
- /* 中継サーバーを使う時は、この端末に残っている鍵を消す（鍵をアプリの側に置かないため） */
- try{['tabi-aikey','tabi-aimodel','tabi-gkey'].forEach(k=>localStorage.removeItem(k))}catch(e){}
- if(!navigator.onLine)return;
- fetch(RELAY+'/config').then(r=>r.ok?r.json():null).then(j=>{if(!j||!j.maps)return;let old='';try{old=localStorage.getItem(RMAPS)||'';localStorage.setItem(RMAPS,j.maps)}catch(e){}if(old!==j.maps)render(false)}).catch(()=>{})}
+function relayInit(){if(!RELAY||!navigator.onLine)return;
+ fetch(RELAY+'/config').then(r=>r.ok?r.json():null).then(j=>{if(!j||!j.maps)return;let old='';try{old=localStorage.getItem(RMAPS)||'';localStorage.setItem(RMAPS,j.maps);localStorage.removeItem(GKEY)}catch(e){}if(old!==j.maps)render(false)}).catch(()=>{})}
 const PV={el:null,pano:null,svc:null,forStop:null,home:null,loading:null,fail:''};
 window.gm_authFailure=()=>{PV.fail='Googleの鍵が正しくないか、設定が足りません。「Googleの設定」を見直してください。';svMsg(PV.fail)};
 function svMsg(t){const m=$('panoMsg');if(m)m.textContent=t||''}
@@ -561,7 +558,10 @@ function aiParse(j){
 async function aiCall(parts,retry,maxTok){
  if(RELAY){let r;try{r=await fetch(RELAY+'/ai',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({parts,maxTok:maxTok||1200})})}catch(e){throw new Error('中継サーバーに接続できませんでした。通信を確かめて、もう一度試してください。')}
   const j=await r.json().catch(()=>null);if(!r.ok)throw new Error(r.status===429?aiErr(429,j):r.status===403?'このアプリの場所からは、中継サーバーを使えません。':'AIに接続できませんでした。'+(j&&j.error&&j.error.message?'（'+String(j.error.message).slice(0,160)+'）':''));
-  if(j&&j._model)RELAYMODEL=j._model;return aiParse(j)}
+  if(j&&j._model)RELAYMODEL=j._model;
+  /* 中継サーバーで使えたので、この端末に残っているAIの鍵を消す（鍵をアプリの側に置かないため） */
+  try{localStorage.removeItem(AIKEY);localStorage.removeItem(AIMODEL)}catch(e){}
+  return aiParse(j)}
  if(!aiKey())throw new Error('AIの設定がまだです。');
  const model=aiModel()||await aiPickModel();
  const r=await fetch(AIBASE+'models/'+model+':generateContent',{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':aiKey()},
