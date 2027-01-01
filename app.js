@@ -47,7 +47,7 @@ const SOS=[
 ];
 
 /* ===== 状態 ===== */
-const VERSION='試作 0.21';
+const VERSION='試作 0.22';
 /* 中継サーバーの場所。入れると、AIの鍵と地図の鍵をサーバーが預かり、機器ごとの鍵の入力が要らなくなる */
 const RELAY='https://tabi-relay.golfpocketcoach.workers.dev';
 let RELAYMODEL='';
@@ -726,14 +726,6 @@ function aiAct(a,v,el){
  return false}
 
 /* ===== 話す、緊急、帰る ===== */
-/* 国内旅行版の緊急カード：日本語で見せる */
-const SOSJP=['えびアレルギーがあります','血圧の薬を飲んでいます','気分が悪いです。助けてください','救急車を呼んでください'];
-function vSosJp(){
- return `<div class="card alert"><p class="eyebrow">救急車・消防</p><p class="tel">119</p><p class="eyebrow" style="margin-top:10px">警察</p><p class="tel">110</p><p class="note">この試作から電話はかかりません。電話のアプリからかけてください。</p></div>
- <p class="note">内容は見本です。ご自分の持病、薬、アレルギー、緊急の連絡先に書き替える機能は、これから作ります。</p>
- ${SOSJP.map(s=>{const i=SAY.push(s)-1;return `<div class="card phrase"><p class="say" style="font-family:var(--ja);font-size:24px">${s}</p><button class="btn" data-act="show:${i}" data-ja="" type="button">大きく表示して見せる</button></div>`}).join('')}
- ${S.stops[0]?`<div class="card"><p class="eyebrow">出発点（宿など）</p><p class="addr" style="font-family:var(--ja)">${esc(S.stops[0].ja)}<br>${esc(S.stops[0].addr||'')}</p></div>`:''}`}
-
 function vTalk(){
  if(T.view==='practice')return vPractice();
  if(T.view==='chat')return vChat();
@@ -745,12 +737,92 @@ function vTalk(){
  <div class="chips">${Object.keys(PH).map(k=>`<button class="chip ${k===S.cat?'on':''}" data-act="cat:${k}" type="button">${PH[k].t}</button>`).join('')}</div>
  <p class="note">英文は下書きです。確認が済むまで実際には使わないでください。</p>${PH[S.cat].p.map(phrase).join('')}
  <button class="btn" data-act="tv:aikey" type="button">AIの設定<small>${RELAY?'設定は要りません（中継サーバーを使います）':aiKey()?'設定済み':'まだ設定していません'}</small></button>`}
+/* ===== 自分の緊急カード =====
+   持病、薬、アレルギー、緊急の連絡先を、この端末の中だけに保存する。国内版と海外版で共通。
+   よくある内容は、あらかじめ用意した文から選ぶ（AIに送らずに、英語も出せるようにするため）。
+   英文は下書き。専門家の確認が済むまで、その旨を画面に出す。 */
+const MEKEY='tabi-me';
+const SOSP={
+ allergy:{t:'アレルギー',p:[
+  ['a-shell','えび・かにのアレルギーがあります','I am allergic to shellfish (shrimp and crab).'],
+  ['a-egg','卵のアレルギーがあります','I am allergic to eggs.'],
+  ['a-milk','牛乳・乳製品のアレルギーがあります','I am allergic to milk and dairy products.'],
+  ['a-wheat','小麦のアレルギーがあります','I am allergic to wheat.'],
+  ['a-soba','そばのアレルギーがあります','I am allergic to buckwheat (soba).'],
+  ['a-peanut','落花生のアレルギーがあります','I am allergic to peanuts.'],
+  ['a-nuts','ナッツ類のアレルギーがあります','I am allergic to tree nuts.'],
+  ['a-fish','魚のアレルギーがあります','I am allergic to fish.'],
+  ['a-drug','薬のアレルギーがあります','I am allergic to some medicines.']]},
+ health:{t:'持病・薬',p:[
+  ['h-bp','高血圧で、薬を飲んでいます','I have high blood pressure and take medicine for it.'],
+  ['h-dm','糖尿病があります','I have diabetes.'],
+  ['h-heart','心臓の病気があります','I have a heart condition.'],
+  ['h-asthma','ぜんそくがあります','I have asthma.'],
+  ['h-pace','ペースメーカーを入れています','I have a pacemaker.'],
+  ['h-thin','血液をさらさらにする薬を飲んでいます','I take blood thinners.']]},
+ other:{t:'そのほか',p:[
+  ['o-ear','耳が聞こえにくいです。ゆっくり話すか、書いてください','I am hard of hearing. Please speak slowly or write it down.'],
+  ['o-walk','長い距離は歩けません','I cannot walk long distances.'],
+  ['o-eye','目が見えにくいです','I have low vision.']]}
+};
+const SOSALL=[].concat(...Object.keys(SOSP).map(k=>SOSP[k].p));
+const SOSGEN=[['気分が悪いです。助けてください','I feel sick. Please help me.'],['救急車を呼んでください','Please call an ambulance.']].concat(DOM?[]:[['日本語の通訳をお願いします','I need a Japanese interpreter, please.']]);
+function meLoad(){try{const m=JSON.parse(localStorage.getItem(MEKEY)||'null');if(m&&Array.isArray(m.items)&&Array.isArray(m.contacts))return m}catch(e){}return {items:[],contacts:[]}}
+function meSave(m){try{localStorage.setItem(MEKEY,JSON.stringify(m))}catch(e){}}
+let SOSED=false,SOSERR='',SOSBUSY='';
+const telClean=t=>String(t||'').replace(/[^\d+]/g,'').slice(0,20);
+function sosCard(ja,en,extra){
+ const i=SAY.push(DOM?ja:(en||ja))-1;
+ return `<div class="card phrase">${DOM?`<p class="say" style="font-family:var(--ja);font-size:24px">${esc(ja)}</p>`:`<p class="ja">${esc(ja)}</p>${en?`<p class="say">${esc(en)}</p>`:`<p class="note">英語の訳がまだありません。</p>`}`}
+ <button class="btn" data-act="show:${i}" data-ja="${DOM?'':esc(ja)}" type="button">大きく表示して見せる</button>${extra||''}</div>`}
 function vSos(){
- if(DOM)return vSosJp();
- return `<div class="card alert"><p class="eyebrow">アメリカの緊急電話（警察・救急・消防）</p><p class="tel">911</p><p class="note">この試作から電話はかかりません。</p></div>
- <p class="note">内容は見本です。訳文は専門家の確認前です。</p>
- ${SOS.map(s=>{const i=SAY.push(s[1])-1;return `<div class="card phrase"><p class="ja">${s[0]}</p><p class="say">${s[1]}</p><button class="btn" data-act="show:${i}" data-ja="${esc(s[0])}" type="button">大きく表示して見せる</button></div>`}).join('')}
- ${S.stops[0]?`<div class="card"><p class="eyebrow">ホテルの住所</p><p class="addr">${esc(S.stops[0].en)}<br>${esc(S.stops[0].addr)}</p></div>`:''}`}
+ const me=meLoad();
+ if(SOSED)return vSosEdit(me);
+ const nums=DOM?`<p class="eyebrow">救急車・消防</p><p class="tel">119</p><p class="eyebrow" style="margin-top:10px">警察</p><p class="tel">110</p><p class="note">この画面から電話はかかりません。電話のアプリからかけてください。</p>`
+  :`<p class="eyebrow">アメリカの緊急電話（警察・救急・消防）</p><p class="tel">911</p><p class="note">この画面から電話はかかりません。国によって番号が違います。</p>`;
+ let h=`<div class="card alert">${nums}</div><h2>自分のカード</h2>`;
+ if(me.items.length)h+=me.items.map(x=>sosCard(x.ja,x.en,(!DOM&&!x.en)?`<button class="btn soft" data-act="sostr:${esc(x.id)}" type="button" ${SOSBUSY===x.id?'disabled':''}>${SOSBUSY===x.id?'訳しています…':'AIで英語にする'}</button><p class="note">押すと、この文がAI（Google）に送られて訳されます。</p>`:'')).join('');
+ else h+=`<div class="card"><p class="how" style="margin:0">まだ登録がありません</p><p class="step-sub">アレルギー、持病、飲んでいる薬などを登録しておくと、いざという時に、画面を見せて伝えられます。</p></div>`;
+ if(SOSERR)h+=`<p class="toast">${esc(SOSERR)}</p>`;
+ h+=`<button class="btn main" data-act="sosedit" type="button">${me.items.length||me.contacts.length?'自分のカードと連絡先を直す':'自分のカードを作る'}</button>`;
+ h+=`<h2>緊急の連絡先</h2>`;
+ h+=me.contacts.length?me.contacts.map(c=>`<div class="card"><p class="eyebrow">${esc(c.name)}</p><p class="tel" style="font-size:32px">${esc(c.tel)}</p><a class="btn soft" href="tel:${esc(telClean(c.tel))}" style="margin-top:8px">電話をかける</a></div>`).join('')
+  :`<p class="note">家族など、緊急の時に連絡する相手を登録できます。</p>`;
+ h+=`<h2>だれでも使えるカード</h2>${SOSGEN.map(s=>sosCard(s[0],s[1])).join('')}`;
+ if(S.stops[0])h+=`<div class="card"><p class="eyebrow">${DOM?'出発点（宿など）':'ホテルの住所'}</p><p class="addr"${DOM?' style="font-family:var(--ja)"':''}>${esc(DOM?S.stops[0].ja:S.stops[0].en)}<br>${esc(S.stops[0].addr||'')}</p></div>`;
+ return h+`<p class="note">登録した内容は、この端末の中だけに保存されます。${DOM?'':'英文は下書きです。専門家の確認が済むまでは、参考としてお使いください。'}</p>`}
+function vSosEdit(me){
+ const has=id=>me.items.some(x=>x.id===id);
+ let h=`<p class="note">当てはまるものを押すと、自分のカードに入ります。もう一度押すと外れます。</p>`;
+ Object.keys(SOSP).forEach(k=>{h+=`<h2>${SOSP[k].t}</h2><div class="chips">${SOSP[k].p.map(p=>`<button class="chip ${has(p[0])?'on':''}" data-act="sosp:${p[0]}" type="button" aria-pressed="${has(p[0])}">${p[1]}</button>`).join('')}</div>`});
+ const own=me.items.filter(x=>x.own);
+ h+=`<h2>自分の言葉で足す</h2><div class="card"><label class="eyebrow" for="sostext">伝えたいことを、短い文で入れてください</label><textarea id="sostext" rows="2" placeholder="例：${DOM?'かかりつけは〇〇病院です':'薬は手さげの中にあります'}"></textarea>
+ <button class="btn soft" data-act="sosadd" type="button">カードに足す</button></div>`;
+ if(own.length)h+=own.map(x=>`<div class="card"><p class="step-sub" style="margin:0">${esc(x.ja)}</p><button class="btn" data-act="sosdel:${esc(x.id)}" type="button" style="margin-top:8px">このカードを外す</button></div>`).join('');
+ h+=`<h2>緊急の連絡先</h2><div class="card"><label class="eyebrow" for="cname">名前や続柄</label><input id="cname" type="text" autocomplete="off" placeholder="例：長男">
+ <label class="eyebrow" for="ctel" style="display:block;margin-top:8px">電話番号</label><input id="ctel" type="text" inputmode="tel" autocomplete="off" placeholder="例：090-1234-5678">
+ <button class="btn soft" data-act="cadd" type="button" style="margin-top:8px">連絡先を足す</button></div>`;
+ if(me.contacts.length)h+=me.contacts.map(c=>`<div class="card"><p class="step-sub" style="margin:0">${esc(c.name)}　${esc(c.tel)}</p><button class="btn" data-act="cdel:${esc(c.id)}" type="button" style="margin-top:8px">この連絡先を外す</button></div>`).join('');
+ if(SOSERR)h+=`<p class="toast">${esc(SOSERR)}</p>`;
+ return h+`<button class="btn main" data-act="sosdone" type="button">これで決める</button>
+ <p class="note">登録した内容は、この端末の中だけに保存されます。アプリの作り手にも、ほかの人にも送られません。</p>`}
+/* 緊急カードの操作。処理したら true を返す */
+function sosAct(a,v){
+ const me=meLoad();
+ if(a==='sosedit'){SOSED=true;SOSERR='';render(true);return true}
+ if(a==='sosdone'){SOSED=false;SOSERR='';render(true);return true}
+ if(a==='sosp'){const i=me.items.findIndex(x=>x.id===v);if(i>=0)me.items.splice(i,1);else{const p=SOSALL.find(x=>x[0]===v);if(p){const at=me.items.findIndex(x=>x.own);me.items.splice(at<0?me.items.length:at,0,{id:p[0],ja:p[1],en:p[2]})}}meSave(me);render(false);return true}
+ if(a==='sosadd'){const t=($('sostext').value||'').trim().slice(0,80);if(!t)SOSERR='文を入れてから、押してください。';else if(me.items.length>=20)SOSERR='カードは20枚までです。';else{SOSERR='';me.items.push({id:'own'+Date.now(),ja:t,en:'',own:true});meSave(me)}render(false);return true}
+ if(a==='sosdel'){me.items=me.items.filter(x=>x.id!==v);meSave(me);render(false);return true}
+ if(a==='cadd'){const n=($('cname').value||'').trim().slice(0,20),t=($('ctel').value||'').trim().slice(0,24);
+  if(!n||telClean(t).length<3)SOSERR='名前と電話番号を入れてから、押してください。';else if(me.contacts.length>=5)SOSERR='連絡先は5件までです。';else{SOSERR='';me.contacts.push({id:'c'+Date.now(),name:n,tel:t});meSave(me)}render(false);return true}
+ if(a==='cdel'){me.contacts=me.contacts.filter(x=>x.id!==v);meSave(me);render(false);return true}
+ if(a==='sostr'){const it=me.items.find(x=>x.id===v);if(!it)return true;SOSBUSY=v;SOSERR='';render(false);
+  aiCall([{text:'Translate this Japanese sentence, which a traveler will show to medical or restaurant staff abroad, into short, plain, accurate English. Do not add or remove information. Japanese: '+JSON.stringify(it.ja)+'\nAnswer with ONE JSON object only: {"out": the English sentence}'}])
+   .then(r=>{const m=meLoad(),x=m.items.find(y=>y.id===v);if(x&&r.out){x.en=String(r.out).slice(0,200);meSave(m)}SOSBUSY='';render(false)})
+   .catch(e=>{SOSBUSY='';SOSERR=(e&&e.message)||'訳せませんでした。もう一度試してください。';render(false)});return true}
+ return false}
+
 function vHome(){
  if(!S.stops.length)return `<div class="card"><p class="how" style="margin:0">出発点がまだ決まっていません</p><p class="step-sub">「旅」で、出発点にするホテルや駅を決めてください。</p></div><button class="btn" data-act="closehome" type="button">元の画面に戻る</button>`;
  const h=S.stops[0],i=SAY.push(DOM?'ここまでお願いします':'Please take me to this hotel.')-1,mv={b:0,m:0};
@@ -767,7 +839,7 @@ function vHome(){
 function render(top){
  SAY=[];MAPCFG=null;CUR=null;SVSTOP=null;if(PV.el&&PV.el.parentNode)PV.el.parentNode.removeChild(PV.el);if(GM.el&&GM.el.parentNode)GM.el.parentNode.removeChild(GM.el);
  const on=online();
- const titles={today:'今日',trip:{list:'旅程',add:'場所を足す',edit:'順番を直す',pv:'下見の旅',key:'Googleの設定',pick:'地図で場所を決める',plans:'日程の一覧',meta:'日程の名前と時刻',check:'AIの助言'}[S.view]||'旅程',talk:{home:'話す',practice:'英会話の練習',chat:'英会話の練習',trans:'翻訳',aikey:'AIの設定'}[T.view]||'話す',sos:'緊急カード'};
+ const titles={today:'今日',trip:{list:'旅程',add:'場所を足す',edit:'順番を直す',pv:'下見の旅',key:'Googleの設定',pick:'地図で場所を決める',plans:'日程の一覧',meta:'日程の名前と時刻',check:'AIの助言'}[S.view]||'旅程',talk:{home:'話す',practice:'英会話の練習',chat:'英会話の練習',trans:'翻訳',aikey:'AIの設定'}[T.view]||'話す',sos:SOSED?'自分のカードを直す':'緊急カード'};
  $('title').textContent=S.home?(DOM?'出発点へ帰る':'ホテルへ帰る'):titles[S.tab];
  $('net').className='net'+(on?'':' off');
  $('net').innerHTML=`<i></i>${on?'通信あり':'通信なし'}`;
@@ -874,11 +946,12 @@ document.addEventListener('click',e=>{
  S.msg='';
  if(aiAct(a,v,el))return;
  if(planAct(a,v))return;
+ if(sosAct(a,v))return;
  if(a==='goaikey'){S.tab='talk';T.view='aikey';S.home=false;render(true);return}
  if(a==='goadd'){S.tab='trip';S.view='add';S.home=false;S.q='';S.cands=null;render(true);return}
  const resetWalk=()=>{S.idx=1;S.phase='next';S.step=0};
  if(a==='gokey'){S.tab='trip';S.view='key';S.home=false}
- else if(a==='tab'){if(v==='talk'&&(S.tab==='talk'||T.view!=='chat'||T.done)){T.view='home';T.err='';T.rec=false;T.busy=false;recStop()}S.tab=v;S.home=false;if(v==='trip'&&S.view!=='pv')S.view='list'}
+ else if(a==='tab'){if(v==='sos'&&S.tab==='sos'){SOSED=false;SOSERR=''}if(v==='talk'&&(S.tab==='talk'||T.view!=='chat'||T.done)){T.view='home';T.err='';T.rec=false;T.busy=false;recStop()}S.tab=v;S.home=false;if(v==='trip'&&S.view!=='pv')S.view='list'}
  else if(a==='net'){if(navigator.onLine===false){S.msg='今は実際に通信がありません。'}else S.sim=!S.sim;top=false}
  else if(a==='geo'){geoStart();top=false}
  else if(a==='start'){S.phase='nav';S.step=0}
