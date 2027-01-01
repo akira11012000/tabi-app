@@ -47,7 +47,7 @@ const SOS=[
 ];
 
 /* ===== 状態 ===== */
-const VERSION='試作 0.12';
+const VERSION='試作 0.13';
 const KEY='tabi-v2';
 const clone=o=>JSON.parse(JSON.stringify(o));
 let S={tab:'today',idx:1,phase:'next',step:0,sim:false,cat:'ask',big:null,home:false,msg:'',
@@ -693,7 +693,7 @@ document.addEventListener('click',e=>{
  if(aiAct(a,v,el))return;
  const resetWalk=()=>{S.idx=1;S.phase='next';S.step=0};
  if(a==='gokey'){S.tab='trip';S.view='key';S.home=false}
- else if(a==='tab'){S.tab=v;S.home=false;if(v==='trip'&&S.view!=='pv')S.view='list'}
+ else if(a==='tab'){if(v==='talk'&&(S.tab==='talk'||T.view!=='chat'||T.done)){T.view='home';T.err='';T.rec=false;T.busy=false;recStop()}S.tab=v;S.home=false;if(v==='trip'&&S.view!=='pv')S.view='list'}
  else if(a==='net'){if(navigator.onLine===false){S.msg='今は実際に通信がありません。'}else S.sim=!S.sim;top=false}
  else if(a==='geo'){geoStart();top=false}
  else if(a==='start'){S.phase='nav';S.step=0}
