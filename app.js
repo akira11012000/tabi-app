@@ -47,7 +47,7 @@ const SOS=[
 ];
 
 /* ===== 状態 ===== */
-const VERSION='試作 0.9';
+const VERSION='試作 0.10';
 const KEY='tabi-v2';
 const clone=o=>JSON.parse(JSON.stringify(o));
 let S={tab:'today',idx:1,phase:'next',step:0,sim:false,cat:'ask',big:null,home:false,msg:'',
@@ -143,7 +143,7 @@ function makeLocal(mine){
 
 /* ===== 地図（OpenStreetMap） ===== */
 let MAPCFG=null,LMAP=null,DOT=null,FIT=null;
-function mapBox(pts,line){MAPCFG={pts,line};return `<div class="mapwrap"><div class="lmap" id="map"></div><button class="maplink" data-act="refit" type="button">地図を元の位置に戻す</button></div>`}
+function mapBox(pts,line){MAPCFG={pts,line};return `<div class="mapwrap"><div class="lmap" id="map"></div><button class="maplink" data-act="refit" type="button">地図を元の位置に戻す</button>${getKey()?'':`<p class="note">この画面にはGoogleの設定がまだないので、別の地図を表示しています。</p><button class="btn" data-act="gokey" type="button">Googleの設定を開く</button>`}</div>`}
 const P=(st,main)=>({lat:st.lat,lng:st.lng,mark:st.mark,main});
 /* 鍵がある時は Google の地図、ない時は OpenStreetMap の地図を使う。
    Google で探した場所は Google の地図にだけ表示する（Googleの決まり） */
@@ -482,7 +482,8 @@ document.addEventListener('click',e=>{
  if(a==='refit'){if(FIT)try{FIT()}catch(err){}return}
  S.msg='';
  const resetWalk=()=>{S.idx=1;S.phase='next';S.step=0};
- if(a==='tab'){S.tab=v;S.home=false;if(v==='trip'&&S.view!=='pv')S.view='list'}
+ if(a==='gokey'){S.tab='trip';S.view='key';S.home=false}
+ else if(a==='tab'){S.tab=v;S.home=false;if(v==='trip'&&S.view!=='pv')S.view='list'}
  else if(a==='net'){if(navigator.onLine===false){S.msg='今は実際に通信がありません。'}else S.sim=!S.sim;top=false}
  else if(a==='geo'){geoStart();top=false}
  else if(a==='start'){S.phase='nav';S.step=0}
