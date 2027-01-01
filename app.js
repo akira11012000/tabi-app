@@ -47,7 +47,7 @@ const SOS=[
 ];
 
 /* ===== 状態 ===== */
-const VERSION='試作 0.22';
+const VERSION='試作 0.23';
 /* 中継サーバーの場所。入れると、AIの鍵と地図の鍵をサーバーが預かり、機器ごとの鍵の入力が要らなくなる */
 const RELAY='https://tabi-relay.golfpocketcoach.workers.dev';
 let RELAYMODEL='';
@@ -238,7 +238,7 @@ function planAct(a,v){
  if(a==='planopen'){planOpen(+v);S.view='list';S.delAsk=null;render(true);return true}
  if(a==='plandelask'){S.delAsk=+v;render(false);return true}
  if(a==='plandelno'){S.delAsk=null;render(false);return true}
- if(a==='plandel'){const i=+v;if(S.plans.length>1&&S.plans[i]){planSync();const name=S.plans[i].name;S.plans.splice(i,1);
+ if(a==='plandel'){const i=+v;if(S.plans.length>1&&S.plans[i]){planSync();const name=S.plans[i].name;albDelPlan(S.plans[i].id);S.plans.splice(i,1);
    if(i===S.cur){S.cur=0;const p=S.plans[0];S.stops=p.stops||[];S.local=!!p.local;S.idx=p.idx||1;S.phase=p.phase||'next';S.step=p.step||0;S.pv=p.pv||0;CHK={}}else if(i<S.cur)S.cur--;
    S.msg=`「${name}」を消しました。`}S.delAsk=null;render(true);return true}
  if(a==='new'){if(v==='sample'){planBlank('サンフランシスコ 1日目（見本）');S.stops=clone(DEFAULT);S.view='list';S.msg='見本の日程を足しました。'}
@@ -496,7 +496,7 @@ function vTrip(){
  <button class="btn soft" data-act="view:add" type="button">行きたい場所を足す</button>
  <button class="btn" data-act="view:edit" type="button">順番を直す・場所を外す</button>
  <button class="btn" data-act="pvstart" type="button">下見の旅を始める<small>出発前に、場所と道を見ておきます</small></button>
- <h2>これから作る機能</h2><div class="soon">思い出アルバム<em>段階5</em></div>`+foot}
+ ${DOM?'':`<button class="btn" data-act="tab:album" type="button">思い出アルバム<small>訪問先ごとに、写真を残します</small></button>`}`+foot}
 function vAdd(){
  let h=`<div class="card"><label class="eyebrow" for="q">${S.stops.length?'行きたい場所の名前を入れてください':'出発点にする場所（ホテルや駅）の名前を入れてください'}</label>
  <textarea id="q" rows="2" placeholder="${!S.stops.length?(DOM?'例：京都駅、泊まる宿の名前':'例：ヒルトン サンフランシスコ ユニオンスクエア'):S.local?'例：東京駅、上野動物園':'例：ピア39、コイトタワー'}">${esc(S.q)}</textarea>
@@ -725,6 +725,106 @@ function aiAct(a,v,el){
    .catch(e=>{T.busy=false;S.msg=(e&&e.message)||'AIに接続できませんでした。';render(true)});return true}
  return false}
 
+/* ===== 思い出アルバム =====
+   写真は小さくして、この端末の中（IndexedDB）にだけ保存する。元の写真は写真アプリに残る。
+   まとめて選んだ写真は、撮った場所（写真に記録があれば）か、撮った時刻と時間割から、訪問先ごとに振り分ける。 */
+const ADB={db:null};
+function albOpen(){return new Promise((ok,ng)=>{if(ADB.db)return ok(ADB.db);if(!window.indexedDB)return ng(new Error('nodb'));
+ const r=indexedDB.open('tabi-album',1);
+ r.onupgradeneeded=()=>{const s=r.result.createObjectStore('photos',{keyPath:'id'});s.createIndex('plan','plan')};
+ r.onsuccess=()=>{ADB.db=r.result;ok(ADB.db)};r.onerror=()=>ng(r.error||new Error('db'))})}
+const albTx=(mode,fn)=>albOpen().then(db=>new Promise((ok,ng)=>{const tx=db.transaction('photos',mode),st=tx.objectStore('photos');let out;try{out=fn(st)}catch(e){return ng(e)}
+ tx.oncomplete=()=>ok(out&&'result' in out?out.result:undefined);tx.onerror=()=>ng(tx.error);tx.onabort=()=>ng(tx.error)}));
+const albKey=()=>APP+':'+plan().id;
+const ALB={key:null,items:[],busy:'',err:'',view:null,full:null,moving:false,delAsk:false,loading:false};
+function albLoad(){const key=albKey();ALB.loading=true;
+ return albTx('readonly',st=>st.index('plan').getAll(key)).then(rows=>{
+  ALB.items.forEach(x=>{try{URL.revokeObjectURL(x.url)}catch(e){}});
+  ALB.items=(rows||[]).map(r=>({id:r.id,stop:r.stop,t:r.t,url:URL.createObjectURL(new Blob([r.thumb],{type:'image/jpeg'}))})).sort((a,b)=>(a.t||0)-(b.t||0));
+  ALB.key=key;ALB.loading=false;ALB.err=''}).catch(()=>{ALB.items=[];ALB.key=key;ALB.loading=false;ALB.err='この端末では、写真を保存できませんでした。Safariのプライベートブラウズでは使えません。'}).then(()=>render(false))}
+/* 写真に記録された、撮った時刻と場所を読む（JPEGのExif）。なければ null */
+function exifRead(buf){
+ const out={t:null,lat:null,lng:null};
+ try{const v=new DataView(buf);if(v.getUint16(0)!==0xFFD8)return out;let p=2;
+  while(p+4<v.byteLength){const m=v.getUint16(p),len=v.getUint16(p+2);
+   if(m===0xFFE1&&v.getUint32(p+4)===0x45786966){const T=p+10,le=v.getUint16(T)===0x4949,u16=o=>v.getUint16(o,le),u32=o=>v.getUint32(o,le);
+    const ifd=off=>{const n=u16(T+off),r={};for(let i=0;i<n;i++){const e=T+off+2+i*12;r[u16(e)]={type:u16(e+2),count:u32(e+4),vo:e+8}}return r};
+    const ptr=e=>e.count*[0,1,1,2,4,8,1,1,2,4,8][e.type]>4?T+u32(e.vo):e.vo;
+    const str=e=>{let s='';const o=ptr(e);for(let i=0;i<e.count-1;i++)s+=String.fromCharCode(v.getUint8(o+i));return s};
+    const rat=(e,i)=>{const o=T+u32(e.vo)+i*8,d=u32(o+4);return d?u32(o)/d:0};
+    const i0=ifd(u32(T+4));
+    if(i0[0x8769]){const ex=ifd(u32(i0[0x8769].vo)),d=ex[0x9003]||ex[0x9004];
+     if(d){const m2=/^(\d{4}):(\d{2}):(\d{2}) (\d{2}):(\d{2}):(\d{2})/.exec(str(d));if(m2)out.t=new Date(+m2[1],+m2[2]-1,+m2[3],+m2[4],+m2[5],+m2[6]).getTime()}}
+    if(i0[0x8825]){const g=ifd(u32(i0[0x8825].vo));
+     if(g[2]&&g[4]){const dms=e=>rat(e,0)+rat(e,1)/60+rat(e,2)/3600;let la=dms(g[2]),lo=dms(g[4]);
+      if(g[1]&&str({type:2,count:2,vo:g[1].vo})==='S')la=-la;if(g[3]&&str({type:2,count:2,vo:g[3].vo})==='W')lo=-lo;
+      if(isFinite(la)&&isFinite(lo)&&(la||lo)){out.lat=la;out.lng=lo}}}
+    return out}
+   if((m&0xFF00)!==0xFF00||m===0xFFDA)break;p+=2+len}}catch(e){}
+ return out}
+function albShrink(file,max,q){return new Promise((ok,ng)=>{const u=URL.createObjectURL(file),im=new Image();
+ im.onload=()=>{try{const k=Math.min(1,max/Math.max(im.naturalWidth,im.naturalHeight)),w=Math.max(1,Math.round(im.naturalWidth*k)),h=Math.max(1,Math.round(im.naturalHeight*k));
+   const c=document.createElement('canvas');c.width=w;c.height=h;c.getContext('2d').drawImage(im,0,0,w,h);URL.revokeObjectURL(u);
+   c.toBlob(b=>b?b.arrayBuffer().then(ok,ng):ng(new Error('blob')),'image/jpeg',q)}catch(e){URL.revokeObjectURL(u);ng(e)}};
+ im.onerror=()=>{URL.revokeObjectURL(u);ng(new Error('img'))};im.src=u})}
+/* どの訪問先の写真かを決める。場所の記録があれば、いちばん近い場所（400m以内）。なければ、時間割と撮った時刻から */
+function albAssign(meta){
+ const N=S.stops.length,cand=S.stops.slice(0,Math.max(1,N-1));
+ if(meta.lat!=null){let best=null,bd=400;cand.forEach(s=>{const d=dist(s,meta);if(d<bd){bd=d;best=s}});if(best)return best.id}
+ const p=plan(),dm=/^(\d{4})-(\d{2})-(\d{2})$/.exec(p.date||'');
+ if(meta.t&&dm&&S.stops.every(s=>okTime(s.t))){
+  const at=s=>{const [h,m]=s.t.split(':');return new Date(+dm[1],+dm[2]-1,+dm[3],+h,+m).getTime()},early=15*60000;
+  if(meta.t>=at(S.stops[0])-early&&meta.t<at(S.stops[N-1])+3*3600000){let id=S.stops[0].id;for(let i=0;i<N-1;i++)if(meta.t>=at(S.stops[i])-early)id=S.stops[i].id;return id}}
+ return 'none'}
+async function albAdd(files,stopId){
+ const list=[...files].filter(f=>/^image\//.test(f.type)||/\.(jpe?g|png|heic|webp)$/i.test(f.name)).slice(0,60);
+ if(!list.length)return;const key=albKey();let done=0,fail=0,none=0;ALB.err='';
+ for(const f of list){ALB.busy=`写真を読み込んでいます（${done+fail+1} / ${list.length}）`;render(false);
+  try{const head=await f.slice(0,262144).arrayBuffer(),meta=exifRead(head);if(!meta.t)meta.t=f.lastModified||Date.now();
+   const big=await albShrink(f,1600,.85),thumb=await albShrink(new Blob([big],{type:'image/jpeg'}),360,.72);
+   const stop=stopId==='auto'?albAssign(meta):stopId;if(stop==='none')none++;
+   await albTx('readwrite',st=>st.put({id:'ph'+Date.now()+'-'+Math.random().toString(36).slice(2,8),plan:key,stop,t:meta.t,big,thumb}));done++}
+  catch(e){fail++}}
+ ALB.busy='';
+ S.msg=done?`写真を${done}枚入れました。`+(none?`場所が分からなかった${none}枚は、「まだ振り分けていない写真」に入れました。`:''):'';
+ if(fail)ALB.err=`${fail}枚は読み込めませんでした。写真の形式が合わないか、端末の空きが足りない可能性があります。`;
+ await albLoad();$('main').scrollTop=0}
+function albThumbs(list){return list.length?`<div class="thumbs">${list.map(x=>`<button data-act="ph:${x.id}" type="button" aria-label="写真を大きく見る"><img src="${x.url}" alt="" loading="lazy"></button>`).join('')}</div>`:''}
+const albPick=(stopId,label,cls)=>`<label class="btn ${cls||''}">${label}<input type="file" accept="image/*" multiple hidden data-up="${esc(stopId)}"></label>`;
+function vAlbum(){
+ const N=S.stops.length,p=plan();
+ if(ALB.key!==albKey()&&!ALB.loading)albLoad();
+ let h=`<div class="card"><p class="eyebrow">${fmtDate(p.date)}</p><p class="place" style="font-size:24px">${esc(p.name)}</p><p class="step-sub">写真 ${ALB.items.length}枚</p></div>`;
+ if(N<2)return h+`<div class="card"><p class="how" style="margin:0">まだ日程がありません</p><p class="step-sub">「旅」で日程を作ると、訪問先ごとに写真を残せます。</p></div>`;
+ if(ALB.busy)return h+`<div class="card"><p class="how" style="margin:0">${esc(ALB.busy)}</p><p class="step-sub">終わるまで、このままお待ちください。</p></div>`;
+ if(ALB.err)h+=`<p class="toast">${esc(ALB.err)}</p>`;
+ h+=albPick('auto','写真をまとめて選ぶ<small>撮った場所と時刻から、訪問先ごとに振り分けます</small>','main');
+ const none=ALB.items.filter(x=>x.stop==='none'||!S.stops.some(s=>s.id===x.stop));
+ if(none.length)h+=`<h2>まだ振り分けていない写真</h2><p class="note">写真を押して、「別の場所に移す」で訪問先を選べます。</p>${albThumbs(none)}`;
+ S.stops.slice(0,N-1).forEach(st=>{const list=ALB.items.filter(x=>x.stop===st.id);
+  h+=`<div class="albsec"><p class="albhead"><span class="mark">${esc(st.mark)}</span><b>${esc(st.ja)}</b></p>${albThumbs(list)}${albPick(st.id,list.length?'ここに写真を足す':'ここに写真を入れる')}</div>`});
+ return h+`<p class="note">写真は小さくして、この端末の中だけに保存します。元の写真は、写真アプリに残ります。ほかの日程のアルバムは、「旅」の「日程の一覧」で日程を開くと見られます。</p>`}
+function albBig(){
+ const x=ALB.items.find(i=>i.id===ALB.view);if(!x)return '';
+ const st=S.stops.find(s=>s.id===x.stop),when=x.t?new Date(x.t):null,pad=n=>String(n).padStart(2,'0');
+ let h=`<img class="bigph" src="${ALB.full||x.url}" alt="">
+ <p class="b-ja">${st?esc(st.ja):'まだ振り分けていない写真'}${when?`　${when.getMonth()+1}月${when.getDate()}日 ${pad(when.getHours())}:${pad(when.getMinutes())}`:''}</p>`;
+ if(ALB.moving)return h+`<p class="b-ja">どの場所の写真ですか</p>${S.stops.slice(0,S.stops.length-1).map(s=>`<button class="btn ${s.id===x.stop?'soft':''}" data-act="phto:${esc(s.id)}" type="button">${esc(s.mark)}　${esc(s.ja)}</button>`).join('')}<button class="btn" data-act="phcancel" type="button">やめる</button>`;
+ if(ALB.delAsk)return h+`<button class="btn" data-act="phdel" type="button" style="border-color:var(--alert);color:var(--alert)">本当に消す</button><button class="btn" data-act="phcancel" type="button">消さない</button>`;
+ return h+`<button class="btn soft" data-act="phmove" type="button">別の場所に移す</button><button class="btn" data-act="phdelask" type="button">この写真を消す</button><button class="btn main" data-act="phclose" type="button">閉じる</button>`}
+function albAct(a,v){
+ if(a==='ph'){ALB.view=v;ALB.full=null;ALB.moving=false;ALB.delAsk=false;render(false);
+  albTx('readonly',st=>st.get(v)).then(r=>{if(r&&ALB.view===v){ALB.full=URL.createObjectURL(new Blob([r.big],{type:'image/jpeg'}));render(false)}}).catch(()=>{});return true}
+ if(a==='phclose'){if(ALB.full)try{URL.revokeObjectURL(ALB.full)}catch(e){}ALB.view=null;ALB.full=null;render(false);return true}
+ if(a==='phmove'){ALB.moving=true;render(false);return true}
+ if(a==='phdelask'){ALB.delAsk=true;render(false);return true}
+ if(a==='phcancel'){ALB.moving=false;ALB.delAsk=false;render(false);return true}
+ if(a==='phto'){const id=ALB.view;albTx('readwrite',st=>{const g=st.get(id);g.onsuccess=()=>{if(g.result){g.result.stop=v;st.put(g.result)}}}).then(()=>{ALB.view=null;ALB.moving=false;return albLoad()}).catch(()=>{ALB.moving=false;render(false)});return true}
+ if(a==='phdel'){const id=ALB.view;albTx('readwrite',st=>st.delete(id)).then(()=>{ALB.view=null;ALB.delAsk=false;return albLoad()}).catch(()=>{ALB.delAsk=false;render(false)});return true}
+ return false}
+function albDelPlan(planId){albTx('readwrite',st=>{const r=st.index('plan').getAllKeys(APP+':'+planId);r.onsuccess=()=>(r.result||[]).forEach(k=>st.delete(k))}).catch(()=>{})}
+document.addEventListener('change',e=>{const el=e.target;if(el&&el.dataset&&el.dataset.up&&el.files&&el.files.length)albAdd(el.files,el.dataset.up)});
+
 /* ===== 話す、緊急、帰る ===== */
 function vTalk(){
  if(T.view==='practice')return vPractice();
@@ -839,15 +939,16 @@ function vHome(){
 function render(top){
  SAY=[];MAPCFG=null;CUR=null;SVSTOP=null;if(PV.el&&PV.el.parentNode)PV.el.parentNode.removeChild(PV.el);if(GM.el&&GM.el.parentNode)GM.el.parentNode.removeChild(GM.el);
  const on=online();
- const titles={today:'今日',trip:{list:'旅程',add:'場所を足す',edit:'順番を直す',pv:'下見の旅',key:'Googleの設定',pick:'地図で場所を決める',plans:'日程の一覧',meta:'日程の名前と時刻',check:'AIの助言'}[S.view]||'旅程',talk:{home:'話す',practice:'英会話の練習',chat:'英会話の練習',trans:'翻訳',aikey:'AIの設定'}[T.view]||'話す',sos:SOSED?'自分のカードを直す':'緊急カード'};
+ const titles={today:'今日',trip:{list:'旅程',add:'場所を足す',edit:'順番を直す',pv:'下見の旅',key:'Googleの設定',pick:'地図で場所を決める',plans:'日程の一覧',meta:'日程の名前と時刻',check:'AIの助言'}[S.view]||'旅程',talk:{home:'話す',practice:'英会話の練習',chat:'英会話の練習',trans:'翻訳',aikey:'AIの設定'}[T.view]||'話す',sos:SOSED?'自分のカードを直す':'緊急カード',album:'思い出アルバム'};
  $('title').textContent=S.home?(DOM?'出発点へ帰る':'ホテルへ帰る'):titles[S.tab];
  $('net').className='net'+(on?'':' off');
  $('net').innerHTML=`<i></i>${on?'通信あり':'通信なし'}`;
  $('net').setAttribute('aria-label',(on?'通信あり':'通信なし')+'。押すと、通信なしの時の動きを試せます');
- document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('on',!S.home&&t.dataset.act==='tab:'+S.tab));
- $('main').innerHTML=(S.msg?`<p class="toast" role="status">${esc(S.msg)}</p>`:'')+(S.home?vHome():({today:vToday,trip:vTrip,talk:vTalk,sos:vSos})[S.tab]());
+ document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('on',!S.home&&(t.dataset.act==='tab:'+S.tab||(!DOM&&S.tab==='album'&&t.dataset.act==='tab:trip'))));
+ $('main').innerHTML=(S.msg?`<p class="toast" role="status">${esc(S.msg)}</p>`:'')+(S.home?vHome():({today:vToday,trip:vTrip,talk:vTalk,sos:vSos,album:vAlbum})[S.tab]());
  const b=$('big');
- if(S.big&&S.big.yn){b.className='show';b.innerHTML=`<p class="b-ja">この画面を、相手に見せてください</p><p class="b-en" style="font-size:34px">Please tap your answer.</p><button class="btn main" data-act="ynans:はい" type="button">Yes</button><button class="btn main" data-act="ynans:いいえ" type="button">No</button><button class="btn" data-act="ynans:分かりません" type="button">I don't know</button><button class="btn" data-act="closebig" type="button">閉じる</button>`}
+ if(ALB.view&&S.tab==='album'&&!S.home){b.className='show alb';b.innerHTML=albBig()}
+ else if(S.big&&S.big.yn){b.className='show';b.innerHTML=`<p class="b-ja">この画面を、相手に見せてください</p><p class="b-en" style="font-size:34px">Please tap your answer.</p><button class="btn main" data-act="ynans:はい" type="button">Yes</button><button class="btn main" data-act="ynans:いいえ" type="button">No</button><button class="btn" data-act="ynans:分かりません" type="button">I don't know</button><button class="btn" data-act="closebig" type="button">閉じる</button>`}
  else if(S.big){b.className='show';b.innerHTML=`<p class="b-ja">${esc(S.big.ja)}</p><p class="b-en">${esc(S.big.en)}</p>${S.big.addr?`<p class="b-en" style="font-size:30px">${esc(S.big.addr)}</p>`:''}<button class="btn" data-act="closebig" type="button">閉じる</button>`}
  else{b.className='';b.innerHTML=''}
  if(top)$('main').scrollTop=0;
@@ -947,6 +1048,7 @@ document.addEventListener('click',e=>{
  if(aiAct(a,v,el))return;
  if(planAct(a,v))return;
  if(sosAct(a,v))return;
+ if(albAct(a,v))return;
  if(a==='goaikey'){S.tab='talk';T.view='aikey';S.home=false;render(true);return}
  if(a==='goadd'){S.tab='trip';S.view='add';S.home=false;S.q='';S.cands=null;render(true);return}
  const resetWalk=()=>{S.idx=1;S.phase='next';S.step=0};
@@ -986,7 +1088,7 @@ document.addEventListener('click',e=>{
 window.addEventListener('online',()=>render(false));
 window.addEventListener('offline',()=>render(false));
 load();
-if(DOM){const tb=document.querySelector('.tab[data-act="tab:talk"]');if(tb)tb.remove();document.querySelector('nav').classList.add('three');if(S.tab==='talk')S.tab='today';
+if(DOM){const tb=document.querySelector('.tab[data-act="tab:talk"]');if(tb){tb.textContent='思い出';tb.dataset.act='tab:album'}if(S.tab==='talk')S.tab='today';
  document.querySelector('.homebar .btn').textContent='出発点へ帰る'}
 document.title=APPTITLE+'（試作）';
 {const mt=document.querySelector('meta[name="apple-mobile-web-app-title"]');if(mt)mt.setAttribute('content',APPTITLE)}
