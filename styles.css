@@ -102,3 +102,4 @@ input[type=text]{width:100%;font:500 19px/1.4 var(--en);color:var(--ink);backgro
 input[type=text]:focus-visible{outline:4px solid var(--home);outline-offset:2px}
 .note a{color:var(--sea)}
 .net{white-space:nowrap;flex:none}
+.lmap.tall{height:380px}

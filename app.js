@@ -47,7 +47,7 @@ const SOS=[
 ];
 
 /* ===== 状態 ===== */
-const VERSION='試作 0.7';
+const VERSION='試作 0.8';
 const KEY='tabi-v2';
 const clone=o=>JSON.parse(JSON.stringify(o));
 let S={tab:'today',idx:1,phase:'next',step:0,sim:false,cat:'ask',big:null,home:false,msg:'',
@@ -136,7 +136,7 @@ function makeLocal(mine){
   {id:'l2',k:'sight',ja:'試しの地点2',en:'Test point 2 (about 200 m east)',q:q(p2),lat:p2.lat,lng:p2.lng,look:'地点1から東へ約200mの地点です。'},
   {id:'l3',k:'hotel',ja:'出発点へ戻る',en:'Start point',q:q(p),addr:'',lat:p.lat,lng:p.lng,look:'出発点に戻ります。'}];
  S.stops=mine?[all[0],all[3]]:all;
- remark();S.local=true;S.idx=1;S.phase='next';S.step=0;S.pv=0;S.home=false;
+ S.local=true;remark();S.idx=1;S.phase='next';S.step=0;S.pv=0;S.home=false;
  if(mine){S.tab='trip';S.view='add';S.q='';S.cands=null;S.msg='出発点を、今いる場所にしました。行きたい場所の名前を入れてください。'}
  else{S.tab='today';S.view='list';S.msg='今いる場所のまわりに、試しコースを作りました。'}}
 
@@ -151,12 +151,15 @@ function drawMap(){
   const m=L.map(el,{zoomControl:true,scrollWheelZoom:false});
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).addTo(m);
   const ll=[];
+  if(MAPCFG.pick){PICKM=null;m.on('click',e=>{PICK={lat:e.latlng.lat,lng:e.latlng.lng};
+    if(PICKM)PICKM.setLatLng(e.latlng);else PICKM=L.marker(e.latlng,{interactive:false,zIndexOffset:900,icon:L.divIcon({className:'',html:'<span class="pin main">＋</span>',iconSize:[40,40],iconAnchor:[20,20]})}).addTo(m);
+    const pm=$('pickMsg');if(pm)pm.textContent='場所に印を付けました。名前を入れて、下のボタンを押してください。'})}
   if(MAPCFG.line)L.polyline(MAPCFG.line,{color:'#0b5d7a',weight:5,dashArray:'1 11',lineCap:'round'}).addTo(m);
   MAPCFG.pts.forEach(p=>{ll.push([p.lat,p.lng]);
    L.marker([p.lat,p.lng],{interactive:false,keyboard:false,zIndexOffset:p.main?500:0,icon:L.divIcon({className:'',html:`<span class="pin ${p.main?'main':''}">${esc(p.mark)}</span>`,iconSize:[40,40],iconAnchor:[20,20]})}).addTo(m)});
   const main=MAPCFG.pts.find(p=>p.main)||MAPCFG.pts[0];
   if(GEO.pos&&dist(GEO.pos,main)<NEAR){DOT=L.circleMarker([GEO.pos.lat,GEO.pos.lng],{radius:10,color:'#fff',weight:4,fillColor:'#1a73e8',fillOpacity:1,interactive:false}).addTo(m);ll.push([GEO.pos.lat,GEO.pos.lng])}
-  FIT=()=>{ll.length>1?m.fitBounds(ll,{padding:[36,36],maxZoom:17}):m.setView(ll[0],17)};FIT();
+  FIT=()=>{MAPCFG&&MAPCFG.pick?m.setView(MAPCFG.center,15):ll.length>1?m.fitBounds(ll,{padding:[36,36],maxZoom:17}):m.setView(ll[0],17)};FIT();
   LMAP=m;setTimeout(()=>{try{m.invalidateSize();FIT()}catch(e){}},60);
  }catch(e){}}
 
@@ -215,6 +218,20 @@ function vKey(){
  ${k?`<button class="btn" data-act="keydel" type="button">鍵を消す</button>`:''}
  <button class="btn" data-act="view:list" type="button">旅程に戻る</button>
  <p class="note">この機能はGoogleマップを使います。利用には、Googleの<a href="https://cloud.google.com/maps-platform/terms" target="_blank" rel="noopener">利用規約</a>と<a href="https://policies.google.com/privacy" target="_blank" rel="noopener">プライバシーポリシー</a>が適用されます。</p>`}
+
+
+/* ===== 地図を押して場所を決める（検索で見つからない時のため） ===== */
+let PICK=null,PICKM=null;
+function vPick(){
+ const c=nearTo(S.stops[0])?GEO.pos:S.stops[0];PICK=null;
+ MAPCFG={pick:true,center:[c.lat,c.lng],pts:S.stops.slice(0,-1).map(s=>P(s,false))};
+ return `<p class="note">地図を指で動かし、行きたい場所を<b>1回押して</b>ください。印が付きます。押し直すと、印が移ります。</p>
+ <div class="lmap tall" id="map"></div>
+ <p class="toast" id="pickMsg" role="status">まだ場所を押していません。</p>
+ <div class="card"><label class="eyebrow" for="pname">場所の名前（自分が分かる名前で構いません）</label>
+ <input id="pname" type="text" autocomplete="off" placeholder="例：待ち合わせの店"></div>
+ <button class="btn main" data-act="pickadd" type="button">この場所を旅程に足す</button>
+ <button class="btn" data-act="view:add" type="button">名前で探す画面に戻る</button>`}
 
 /* ===== 部品 ===== */
 function phrase(p){const i=SAY.push(p[1])-1;return `<div class="card phrase"><p class="ja">${p[0]}</p><p class="say">${p[1]}</p><p class="kana">${p[2]}</p>
@@ -275,6 +292,7 @@ function vTrip(){
  if(S.view==='add')return vAdd();
  if(S.view==='pv')return vPreview();
  if(S.view==='key')return vKey();
+ if(S.view==='pick')return vPick();
  if(S.view==='edit')return `<p class="note">順番を変えると、歩く時間はアプリが計算し直します。</p>${timeline(true)}
   <button class="btn main" data-act="view:list" type="button">これで決める</button><button class="btn" data-act="reset" type="button">見本の旅程に戻す</button>`;
  const pts=S.stops.slice(0,-1).map((s,i)=>P(s,i===S.idx));
@@ -297,11 +315,11 @@ function vAdd(){
  <textarea id="q" rows="2" placeholder="${S.local?'例：東京駅、上野動物園':'例：Pier 39、コイトタワー'}">${esc(S.q)}</textarea>
  <p class="note">キーボードのマイクを押すと、声でも入れられます。${S.local?'駅や施設の名前を、1つずつ入れてください。':'英語の名前のほうが見つかりやすいです。'}</p></div>
  <button class="btn main" data-act="find" type="button" ${S.busy?'disabled':''}>${S.busy?'探しています…':'場所を探す'}</button>`;
- if(S.cands){h+=S.cands.length?`<h2>ここですか</h2><p class="note">地図のデータ（OpenStreetMap）から探しました。違う場所なら「いいえ」を押してください。</p>`:`<p class="toast">場所が見つかりませんでした。名前を変えて、もう一度入れてください。</p>`;
-  S.cands.forEach((c,i)=>{h+=`<div class="card"><p class="place" style="font-size:25px">${esc(c.ja)}</p><p class="place-en">${esc(c.en)}</p><p class="step-sub">${esc(c.desc)}</p>
+ if(S.cands){h+=S.cands.length?`<h2>ここですか</h2><p class="note">地図のデータ（OpenStreetMap）から探しました。違う場所なら「いいえ」を押してください。</p>`:`<p class="toast">場所が見つかりませんでした。下の「地図を押して場所を決める」を使うか、名前を変えて入れてください。</p>`;
+  S.cands.forEach((c,i)=>{h+=`<div class="card"><p class="place" style="font-size:25px">${esc(c.ja)}</p><p class="place-en">${c.en!==c.ja?esc(c.en):''}</p><p class="step-sub">${esc(c.desc)}</p><p class="note">出発点から約${fmtM(round50(c.d||0))}</p>
   <div class="stack"><a class="btn" href="${gFind(c.lat.toFixed(6)+','+c.lng.toFixed(6))}" target="_blank" rel="noopener">Googleマップで確かめる</a>
   <button class="btn soft" data-act="add:${i}" type="button">はい、旅程に足す</button><button class="btn" data-act="drop:${i}" type="button">いいえ</button></div></div>`})}
- return h+`<button class="btn" data-act="view:list" type="button">旅程に戻る</button>`}
+ return h+`<button class="btn soft" data-act="view:pick" type="button">地図を押して場所を決める<small>名前で見つからない時に使います</small></button><button class="btn" data-act="view:list" type="button">旅程に戻る</button>`}
 function vPreview(){
  const N=S.stops.length,i=S.pv,st=S.stops[i],pr=S.stops[i-1],mv=leg(i),c=PH[catOf(st)];
  const inApp=!!getKey()&&online();SVSTOP=inApp?st:null;
@@ -349,7 +367,7 @@ function vHome(){
 function render(top){
  SAY=[];MAPCFG=null;CUR=null;SVSTOP=null;if(PV.el&&PV.el.parentNode)PV.el.parentNode.removeChild(PV.el);
  const on=online();
- const titles={today:'今日',trip:{list:'旅程',add:'場所を足す',edit:'順番を直す',pv:'下見の旅',key:'下見の設定'}[S.view]||'旅程',talk:'話す',sos:'緊急カード'};
+ const titles={today:'今日',trip:{list:'旅程',add:'場所を足す',edit:'順番を直す',pv:'下見の旅',key:'下見の設定',pick:'地図で場所を決める'}[S.view]||'旅程',talk:'話す',sos:'緊急カード'};
  $('title').textContent=S.home?'ホテルへ帰る':titles[S.tab];
  $('net').className='net'+(on?'':' off');
  $('net').innerHTML=`<i></i>${on?'通信あり':'通信なし'}`;
@@ -365,20 +383,35 @@ function render(top){
 
 /* ===== 端末機能：音声、場所探し ===== */
 function speak(t){try{if(!('speechSynthesis' in window))throw 0;speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.lang='en-US';u.rate=.85;speechSynthesis.speak(u)}catch(e){S.msg='この端末では音が出ません。'}}
-const box=()=>{const c=S.stops[0];const w=S.local?.35:.1,h=S.local?.3:.08;return [c.lng-w,c.lat+h,c.lng+w,c.lat-h].map(x=>x.toFixed(4)).join(',')}; /* 出発点のまわり */
-function kindOf(r){const c=r.category||r.class,t=r.type;
+const box=()=>{const c=S.stops[0],w=.35,h=.3;return [c.lng-w,c.lat+h,c.lng+w,c.lat-h].map(x=>x.toFixed(4)).join(',')}; /* 出発点のまわりを優先 */
+function kindOf(c,t){
  if(t==='cafe')return 'cafe';if(['restaurant','fast_food','food_court','bar','pub'].includes(t))return 'meal';
  if(['museum','gallery'].includes(t))return 'museum';if(c==='shop'||t==='marketplace'||t==='mall')return 'shop';return 'sight'}
-async function findPlaces(text){
- const url='https://nominatim.openstreetmap.org/search?format=jsonv2&limit=4&namedetails=1&addressdetails=1&accept-language=ja&bounded=1&viewbox='+box()+'&q='+enc(text);
- const res=await fetch(url,{headers:{Accept:'application/json'}});
- if(!res.ok)throw new Error('http');
+/* 2つの検索（Nominatim と Photon）を同時に使い、近い順にまとめる。どちらも OpenStreetMap のデータ */
+async function searchNominatim(text){
+ const url='https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&namedetails=1&addressdetails=1&accept-language=ja&viewbox='+box()+'&q='+enc(text);
+ const res=await fetch(url,{headers:{Accept:'application/json'}});if(!res.ok)throw new Error('http');
  const arr=await res.json();
- return (Array.isArray(arr)?arr:[]).filter(r=>r&&Number.isFinite(+r.lat)&&Number.isFinite(+r.lon)).map(r=>{
-  const nd=r.namedetails||{},ad=r.address||{};
+ return (Array.isArray(arr)?arr:[]).map(r=>{const nd=r.namedetails||{},ad=r.address||{};
   const en=nd['name:en']||nd.name||r.name||String(r.display_name||'').split(',')[0];
-  const ja=nd['name:ja']||r.name||en;
-  return {ja:String(ja).slice(0,40),en:String(en).slice(0,60),k:kindOf(r),lat:+r.lat,lng:+r.lon,desc:[ad.road,ad.neighbourhood||ad.suburb].filter(Boolean).join('、').slice(0,60)}}).filter(c=>c.en)}
+  return {ja:nd['name:ja']||r.name||en,en,k:kindOf(r.category||r.class,r.type),lat:+r.lat,lng:+r.lon,desc:[ad.road,ad.neighbourhood||ad.suburb||ad.city].filter(Boolean).join('、')}})}
+async function searchPhoton(text){
+ const c=S.stops[0];
+ const res=await fetch('https://photon.komoot.io/api/?limit=6&lat='+c.lat.toFixed(4)+'&lon='+c.lng.toFixed(4)+'&q='+enc(text),{headers:{Accept:'application/json'}});
+ if(!res.ok)throw new Error('http');
+ const j=await res.json();
+ return ((j&&j.features)||[]).map(f=>{const p=f.properties||{},g=(f.geometry&&f.geometry.coordinates)||[];
+  return {ja:p.name||'',en:p.name||'',k:kindOf(p.osm_key,p.osm_value),lat:+g[1],lng:+g[0],desc:[p.street,p.district||p.city].filter(Boolean).join('、')}})}
+async function findPlaces(text){
+ const rs=await Promise.allSettled([searchNominatim(text),searchPhoton(text)]);
+ if(rs.every(r=>r.status==='rejected'))throw new Error('search');
+ const c0=S.stops[0],out=[];
+ rs.forEach(r=>{if(r.status==='fulfilled')r.value.forEach(c=>{
+  if(!c||!c.en||!Number.isFinite(c.lat)||!Number.isFinite(c.lng))return;
+  c.d=dist(c0,c);if(c.d>80000)return;
+  if(out.some(o=>dist(o,c)<60))return; /* 同じ場所は1つにまとめる */
+  out.push({ja:String(c.ja||c.en).slice(0,40),en:String(c.en).slice(0,60),k:c.k,lat:c.lat,lng:c.lng,d:c.d,desc:String(c.desc||'').slice(0,60)})})});
+ return out.sort((x,y)=>x.d-y.d).slice(0,5)}
 function addStop(c){
  const N=S.stops.length;let best=0,bd=Infinity;
  for(let i=0;i<N-1;i++){const d=dist(S.stops[i],c);if(d<bd){bd=d;best=i}}
@@ -394,6 +427,8 @@ document.addEventListener('click',e=>{
  if(a==='sv'){svAct(v);return}
  if(a==='keysave'){const k=($('gkey').value||'').trim();if(!k){S.msg='鍵を入れてください。';render(false);return}try{localStorage.setItem(GKEY,k)}catch(err){}S.view='list';S.msg='';save();location.reload();return}
  if(a==='keydel'){try{localStorage.removeItem(GKEY)}catch(err){}save();location.reload();return}
+ if(a==='pickadd'){const pm=$('pickMsg');if(!PICK){if(pm)pm.textContent='先に、地図で場所を1回押してください。';$('map').scrollIntoView({block:'center'});return}
+  const nm=($('pname').value||'').trim()||'地図で選んだ場所';const after=addStop({k:'sight',ja:nm,en:nm,lat:PICK.lat,lng:PICK.lng,desc:'地図で選んだ場所'});PICK=null;S.view='list';S.msg=`「${nm}」を「${after}」の次に足しました。`;render(true);return}
  if(a==='refit'){if(FIT)try{FIT()}catch(err){}return}
  S.msg='';
  const resetWalk=()=>{S.idx=1;S.phase='next';S.step=0};
