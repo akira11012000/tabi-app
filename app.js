@@ -47,11 +47,14 @@ const SOS=[
 ];
 
 /* ===== 状態 ===== */
-const VERSION='試作 0.15';
-const KEY='tabi-v2';
+const VERSION='試作 0.16';
+/* アプリの種類：同じ中身を、設定で切り替える。?app=jp で国内旅行版（言葉の機能なし）、指定なしで海外旅行版 */
+const APP=new URLSearchParams(location.search).get('app')==='jp'?'jp':'abroad',DOM=APP==='jp';
+const APPNAME=DOM?'国内旅行版':'海外旅行版';
+const KEY=DOM?'tabi-jp':'tabi-v2'; /* 日程は、版ごとに別々に保存する */
 const clone=o=>JSON.parse(JSON.stringify(o));
 let S={tab:'today',idx:1,phase:'next',step:0,sim:false,cat:'ask',big:null,home:false,msg:'',
-       stops:clone(DEFAULT),view:'list',pv:0,q:'',cands:null,busy:false};
+       stops:DOM?[]:clone(DEFAULT),local:DOM,view:'list',pv:0,q:'',cands:null,busy:false};
 function load(){try{const s=JSON.parse(localStorage.getItem(KEY)||'null');if(s){
   if(!Array.isArray(s.stops)||(s.stops.length<2&&!Array.isArray(s.plans)))delete s.stops;
   Object.assign(S,s,{big:null,msg:'',busy:false,delAsk:null});
@@ -134,7 +137,7 @@ function geoBar(){return GEO.on?(GEO.pos?'':`<p class="note">現在地を調べ�
 const PLANF=['stops','local','idx','phase','step','pv'];
 function planSync(){if(!Array.isArray(S.plans)||!S.plans[S.cur])return;const p=S.plans[S.cur];PLANF.forEach(k=>{p[k]=S[k]})}
 function planInit(){
- if(!Array.isArray(S.plans)||!S.plans.length){S.plans=[{id:'p1',name:S.local?'自分のコース':'サンフランシスコ 1日目（見本）',date:'',start:'09:00'}];S.cur=0}
+ if(!Array.isArray(S.plans)||!S.plans.length){S.plans=[{id:'p1',name:DOM?'新しい日程':S.local?'自分のコース':'サンフランシスコ 1日目（見本）',date:'',start:'09:00'}];S.cur=0}
  if(!(S.cur>=0&&S.cur<S.plans.length))S.cur=0;
  planSync()}
 const plan=()=>S.plans[S.cur];
@@ -159,7 +162,7 @@ function vPlans(){
  return h+`<h2>新しい日程を作る</h2>
  <button class="btn main" data-act="new:empty" type="button">ホテルや駅を出発点にして作る<small>旅先の日程を、出発前に作ります</small></button>
  <button class="btn" data-act="local:mine" type="button">今いる場所を出発点にして作る<small>近所で試す時に使います</small></button>
- <button class="btn" data-act="new:sample" type="button">サンフランシスコの見本を足す</button>
+ ${DOM?'':`<button class="btn" data-act="new:sample" type="button">サンフランシスコの見本を足す</button>`}
  <button class="btn" data-act="view:list" type="button">今の日程に戻る</button>`}
 function vMeta(){const p=plan();
  return `<div class="card"><label class="eyebrow" for="pname">日程の名前</label><input id="pname" type="text" autocomplete="off" value="${esc(p.name)}" placeholder="例：サンフランシスコ 2日目"></div>
@@ -198,7 +201,7 @@ function runCheck(){
    nearby:(Array.isArray(r.nearby)?r.nearby:[]).map(x=>({ja:String(x.name_ja||'').slice(0,40),q:String(x.search_query||x.name_ja||'').slice(0,80),why:String(x.reason_ja||'').slice(0,200),stay:Math.max(0,Math.min(480,Math.round(+x.stay_min||0))),v:['おすすめ','時間があれば','見送り'].includes(x.verdict)?x.verdict:'時間があれば'})).filter(x=>x.ja).slice(0,5)}};
   render(true)}).catch(e=>{CHK={err:(e&&e.message)||'AIに見てもらえませんでした。もう一度試してください。'};render(true)})}
 function vCheck(){
- if(!aiKey())return `<div class="card"><p class="how" style="margin:0">AIの設定がまだです</p><p class="step-sub">「話す」のいちばん下の「AIの設定」に、AIの鍵を入れてください。</p></div><button class="btn" data-act="view:list" type="button">日程に戻る</button>`;
+ if(!aiKey())return `<div class="card"><p class="how" style="margin:0">AIの設定がまだです</p><p class="step-sub">日程の助言には、AIの鍵が必要です。</p></div><button class="btn main" data-act="goaikey" type="button">AIの設定を開く</button><button class="btn" data-act="view:list" type="button">日程に戻る</button>`;
  if(CHK.busy)return `<div class="card"><p class="how" style="margin:0">AIが日程を見ています…</p><p class="step-sub">20秒ほどかかることがあります。</p></div>`;
  if(CHK.err||!CHK.res)return `${CHK.err?`<p class="toast">${esc(CHK.err)}</p>`:''}<button class="btn main" data-act="check" type="button">AIに日程を見てもらう</button><button class="btn" data-act="view:list" type="button">日程に戻る</button>`;
  const r=CHK.res;
@@ -431,6 +434,8 @@ function vToday(){
   return `<p class="note">通信がないので、アプリの案内を表示しています。${mv.steps?'道順は例です。':'曲がり角の案内はありません。'}</p>
    ${mv.steps?stepper():head}${arrow(mv,st)}<div class="card">${legMap(pr,st)}</div>${geoBar()}
    <button class="btn ${!mv.steps||last?'main':'soft'}" data-act="arrive" type="button">着きました</button><button class="btn" data-act="talk:ask" type="button">道をたずねるひとこと</button><button class="btn" data-act="back" type="button">やめて戻る</button>`}
+ if(DOM)return `${placeCard('着きました',st,st.stay?`<p class="how">滞在の目安 約${st.stay}分</p>`:'')}
+ <button class="btn main" data-act="next" type="button">${S.idx>=N-1?'今日の予定を終える':'次の場所へ'}</button>`;
  const c=PH[catOf(st)];
  return `${placeCard('着きました',st)}
  <h2>ここで使うひとこと（${c.t}）</h2><p class="note">英文は下書きです。確認が済むまで実際には使わないでください。</p>
@@ -463,7 +468,9 @@ function vTrip(){
  <div class="mapbtns"><button data-act="view:meta" type="button">名前・日付・時刻</button><button data-act="view:plans" type="button">日程の一覧</button></div></div>`;
  const foot=`<h2>設定</h2>
  <button class="btn" data-act="view:key" type="button">Googleの設定<small>${getKey()?'設定済み：地図、場所探し、ストリートビューにGoogleを使います':'まだ設定していません'}</small></button>
- <p class="note">今の版：${VERSION}</p><button class="btn" data-act="update" type="button">最新版に更新する</button>`;
+ <button class="btn" data-act="goaikey" type="button">AIの設定<small>${aiKey()?'設定済み':'まだ設定していません'}</small></button>
+ <a class="btn" href="${DOM?'./':'./?app=jp'}">${DOM?'海外旅行版を開く':'国内旅行版を開く'}<small>日程は、版ごとに別々に保存されます</small></a>
+ <p class="note">今の版：${VERSION}（${APPNAME}）</p><button class="btn" data-act="update" type="button">最新版に更新する</button>`;
  if(N<2)return head+`<div class="card"><p class="how" style="margin:0">まだ場所がありません</p><p class="step-sub">まず、出発点にするホテルや駅を決めます。</p></div>
  <button class="btn main" data-act="view:add" type="button">出発点を決める</button>`+foot;
  const pts=S.stops.slice(0,-1).map((s,i)=>P(s,i===S.idx));
@@ -477,7 +484,7 @@ function vTrip(){
  <h2>これから作る機能</h2><div class="soon">思い出アルバム<em>段階5</em></div>`+foot}
 function vAdd(){
  let h=`<div class="card"><label class="eyebrow" for="q">${S.stops.length?'行きたい場所の名前を入れてください':'出発点にする場所（ホテルや駅）の名前を入れてください'}</label>
- <textarea id="q" rows="2" placeholder="${!S.stops.length?'例：ヒルトン サンフランシスコ ユニオンスクエア':S.local?'例：東京駅、上野動物園':'例：ピア39、コイトタワー'}">${esc(S.q)}</textarea>
+ <textarea id="q" rows="2" placeholder="${!S.stops.length?(DOM?'例：京都駅、泊まる宿の名前':'例：ヒルトン サンフランシスコ ユニオンスクエア'):S.local?'例：東京駅、上野動物園':'例：ピア39、コイトタワー'}">${esc(S.q)}</textarea>
  <p class="note">キーボードのマイクを押すと、声でも入れられます。${getKey()?'Googleマップで探す時と同じ言葉で、1つずつ入れてください。':S.local?'駅や施設の名前を、1つずつ入れてください。':'英語の名前のほうが見つかりやすいです。'}</p></div>
  <button class="btn main" data-act="find" type="button" ${S.busy?'disabled':''}>${S.busy?'探しています…':'場所を探す'}</button>`;
  if(S.cands){h+=S.cands.length?`<h2>ここですか</h2><p class="note">${getKey()&&!FINDNOTE?'Googleマップのデータから探しました。':'地図のデータ（OpenStreetMap）から探しました。'}違う場所なら「いいえ」を押してください。</p>`:`<p class="toast">場所が見つかりませんでした。下の「地図を押して場所を決める」を使うか、名前を変えて入れてください。</p>`;
@@ -614,7 +621,7 @@ function vAiKey(){
  <p class="note">鍵は、このiPhoneの中だけに保存します。地図用の鍵とは別のものです。チャットには貼らないでください。</p></div>
  <button class="btn main" data-act="aisave" type="button">保存する</button>
  ${k?`<button class="btn soft" data-act="aitest" type="button" ${T.busy?'disabled':''}>${T.busy?'確かめています…':'接続を確かめる'}</button><button class="btn" data-act="aidel" type="button">鍵を消す</button>`:''}
- <button class="btn" data-act="tv:home" type="button">「話す」に戻る</button>
+ <button class="btn" data-act="tv:home" type="button">${DOM?'「旅」に戻る':'「話す」に戻る'}</button>
  <p class="note">無料枠では、入力した内容がGoogleのサービス改善に使われることがあります。本名、住所、病気など、個人的なことは話さないでください。</p>`}
 function vPractice(){
  return aiGate()||`<p class="note">場面を選ぶと、店員役のAIが英語で話しかけます。声か文字で答えると、伝わったかどうかを3段階で知らせます。</p>
@@ -671,7 +678,7 @@ function transSend(audio,text){
  aiCall(parts).then(r=>{T.tr={dir,src:text||'',out:String(r.out||'').slice(0,300),kana:String(r.kana||'').slice(0,300),heard:String(r.heard||text||'').slice(0,300)};T.busy=false;render(false)}).catch(aiFail)}
 /* 「話す」の中の操作。処理したら true を返す */
 function aiAct(a,v,el){
- if(a==='tv'){T.view=v;T.err='';T.rec=false;T.busy=false;recStop();render(true);return true}
+ if(a==='tv'){if(DOM&&v==='home'){S.tab='trip';S.view='list'}T.view=v;T.err='';T.rec=false;T.busy=false;recStop();render(true);return true}
  if(a==='scene'){const sc=SCENES[v];Object.assign(T,{view:'chat',scene:v,staff:{en:sc.en,ja:sc.ja},turns:0,last:null,done:false,busy:false,rec:false,hint:false,err:'',log:[{who:'staff',text:sc.en}]});render(true);return true}
  if(a==='hint'){T.hint=true;render(false);return true}
  if(a==='rec'){T.err='';recStart((wav,err)=>{if(err)return aiFail(err);v==='chat'?chatSend(wav,''):transSend(wav,'')}).then(()=>{T.rec=true;render(false)}).catch(aiFail);return true}
@@ -691,6 +698,14 @@ function aiAct(a,v,el){
  return false}
 
 /* ===== 話す、緊急、帰る ===== */
+/* 国内旅行版の緊急カード：日本語で見せる */
+const SOSJP=['えびアレルギーがあります','血圧の薬を飲んでいます','気分が悪いです。助けてください','救急車を呼んでください'];
+function vSosJp(){
+ return `<div class="card alert"><p class="eyebrow">救急車・消防</p><p class="tel">119</p><p class="eyebrow" style="margin-top:10px">警察</p><p class="tel">110</p><p class="note">この試作から電話はかかりません。電話のアプリからかけてください。</p></div>
+ <p class="note">内容は見本です。ご自分の持病、薬、アレルギー、緊急の連絡先に書き替える機能は、これから作ります。</p>
+ ${SOSJP.map(s=>{const i=SAY.push(s)-1;return `<div class="card phrase"><p class="say" style="font-family:var(--ja);font-size:24px">${s}</p><button class="btn" data-act="show:${i}" data-ja="" type="button">大きく表示して見せる</button></div>`}).join('')}
+ ${S.stops[0]?`<div class="card"><p class="eyebrow">出発点（宿など）</p><p class="addr" style="font-family:var(--ja)">${esc(S.stops[0].ja)}<br>${esc(S.stops[0].addr||'')}</p></div>`:''}`}
+
 function vTalk(){
  if(T.view==='practice')return vPractice();
  if(T.view==='chat')return vChat();
@@ -703,20 +718,21 @@ function vTalk(){
  <p class="note">英文は下書きです。確認が済むまで実際には使わないでください。</p>${PH[S.cat].p.map(phrase).join('')}
  <button class="btn" data-act="tv:aikey" type="button">AIの設定<small>${aiKey()?'設定済み':'まだ設定していません'}</small></button>`}
 function vSos(){
+ if(DOM)return vSosJp();
  return `<div class="card alert"><p class="eyebrow">アメリカの緊急電話（警察・救急・消防）</p><p class="tel">911</p><p class="note">この試作から電話はかかりません。</p></div>
  <p class="note">内容は見本です。訳文は専門家の確認前です。</p>
  ${SOS.map(s=>{const i=SAY.push(s[1])-1;return `<div class="card phrase"><p class="ja">${s[0]}</p><p class="say">${s[1]}</p><button class="btn" data-act="show:${i}" data-ja="${esc(s[0])}" type="button">大きく表示して見せる</button></div>`}).join('')}
  ${S.stops[0]?`<div class="card"><p class="eyebrow">ホテルの住所</p><p class="addr">${esc(S.stops[0].en)}<br>${esc(S.stops[0].addr)}</p></div>`:''}`}
 function vHome(){
  if(!S.stops.length)return `<div class="card"><p class="how" style="margin:0">出発点がまだ決まっていません</p><p class="step-sub">「旅」で、出発点にするホテルや駅を決めてください。</p></div><button class="btn" data-act="closehome" type="button">元の画面に戻る</button>`;
- const h=S.stops[0],i=SAY.push('Please take me to this hotel.')-1,mv={b:0,m:0};
+ const h=S.stops[0],i=SAY.push(DOM?'ここまでお願いします':'Please take me to this hotel.')-1,mv={b:0,m:0};
  const gps=nearTo(h),from=(()=>{const N=S.stops.length;let f=S.stops[Math.min(S.idx,N)-1];if(f.q===h.q)f=S.stops[Math.min(S.idx,N-1)];return f})();
- return `<div class="card"><p class="eyebrow">ホテルへ帰る</p><p class="addr">${esc(h.en)}<br>${esc(h.addr)}</p>${mapBox([P(h,true)],null)}</div>
+ return `<div class="card"><p class="eyebrow">${DOM?'出発点（宿など）へ帰る':'ホテルへ帰る'}</p><p class="addr"${DOM?' style="font-family:var(--ja)"':''}>${esc(DOM?h.ja:h.en)}<br>${esc(h.addr||'')}</p>${mapBox([P(h,true)],null)}</div>
  ${gps?arrow(mv,h):''}
  ${online()?`<a class="btn main" href="${gNav(h,from)}" target="_blank" rel="noopener">Googleマップで帰り道を開く<small>${navNote(h,from)}</small></a>`:`<p class="note">通信がないので、Googleマップの案内は開けません。下のカードを人に見せてください。</p>`}
  ${gps?'':geoBar()}
- <div class="card phrase"><p class="ja">このホテルまでお願いします（タクシーで見せる）</p><p class="say">Please take me to this hotel.</p>
- <button class="btn soft" data-act="showhotel:${i}" type="button">住所と一緒に大きく見せる</button></div>
+ ${DOM?`<div class="card"><p class="eyebrow">タクシーで見せる</p><button class="btn soft" data-act="showhotel:${i}" type="button">名前と住所を大きく見せる</button></div>`:`<div class="card phrase"><p class="ja">このホテルまでお願いします（タクシーで見せる）</p><p class="say">Please take me to this hotel.</p>
+ <button class="btn soft" data-act="showhotel:${i}" type="button">住所と一緒に大きく見せる</button></div>`}
  <button class="btn" data-act="talk:ask" type="button">道をたずねるひとこと</button>
  <button class="btn" data-act="closehome" type="button">元の画面に戻る</button>`}
 
@@ -724,7 +740,7 @@ function render(top){
  SAY=[];MAPCFG=null;CUR=null;SVSTOP=null;if(PV.el&&PV.el.parentNode)PV.el.parentNode.removeChild(PV.el);if(GM.el&&GM.el.parentNode)GM.el.parentNode.removeChild(GM.el);
  const on=online();
  const titles={today:'今日',trip:{list:'旅程',add:'場所を足す',edit:'順番を直す',pv:'下見の旅',key:'Googleの設定',pick:'地図で場所を決める',plans:'日程の一覧',meta:'日程の名前と時刻',check:'AIの助言'}[S.view]||'旅程',talk:{home:'話す',practice:'英会話の練習',chat:'英会話の練習',trans:'翻訳',aikey:'AIの設定'}[T.view]||'話す',sos:'緊急カード'};
- $('title').textContent=S.home?'ホテルへ帰る':titles[S.tab];
+ $('title').textContent=S.home?(DOM?'出発点へ帰る':'ホテルへ帰る'):titles[S.tab];
  $('net').className='net'+(on?'':' off');
  $('net').innerHTML=`<i></i>${on?'通信あり':'通信なし'}`;
  $('net').setAttribute('aria-label',(on?'通信あり':'通信なし')+'。押すと、通信なしの時の動きを試せます');
@@ -735,6 +751,7 @@ function render(top){
  else if(S.big){b.className='show';b.innerHTML=`<p class="b-ja">${esc(S.big.ja)}</p><p class="b-en">${esc(S.big.en)}</p>${S.big.addr?`<p class="b-en" style="font-size:30px">${esc(S.big.addr)}</p>`:''}<button class="btn" data-act="closebig" type="button">閉じる</button>`}
  else{b.className='';b.innerHTML=''}
  if(top)$('main').scrollTop=0;
+ if(DOM)$('main').querySelectorAll('[data-act^="talk:"]').forEach(e=>e.remove());
  drawMap();if(SVSTOP)mountPano(SVSTOP);save();
 }
 
@@ -829,6 +846,7 @@ document.addEventListener('click',e=>{
  S.msg='';
  if(aiAct(a,v,el))return;
  if(planAct(a,v))return;
+ if(a==='goaikey'){S.tab='talk';T.view='aikey';S.home=false;render(true);return}
  if(a==='goadd'){S.tab='trip';S.view='add';S.home=false;S.q='';S.cands=null;render(true);return}
  const resetWalk=()=>{S.idx=1;S.phase='next';S.step=0};
  if(a==='gokey'){S.tab='trip';S.view='key';S.home=false}
@@ -860,11 +878,16 @@ document.addEventListener('click',e=>{
  else if(a==='closehome'){S.home=false}
  else if(a==='say'){speak(SAY[+v]);if(!S.msg)return;top=false}
  else if(a==='show'){S.big={ja:el.dataset.ja,en:SAY[+v]};top=false}
- else if(a==='showhotel'){S.big={ja:'このホテルまでお願いします',en:SAY[+v],addr:S.stops[0].en+', '+S.stops[0].addr};top=false}
+ else if(a==='showhotel'){S.big=DOM?{ja:'',en:SAY[+v],addr:S.stops[0].ja+'　'+(S.stops[0].addr||'')}:{ja:'このホテルまでお願いします',en:SAY[+v],addr:S.stops[0].en+', '+S.stops[0].addr};top=false}
  else if(a==='closebig'){S.big=null;top=false}
  render(top);
 });
 window.addEventListener('online',()=>render(false));
 window.addEventListener('offline',()=>render(false));
-load();render(true);
+load();
+if(DOM){const tb=document.querySelector('.tab[data-act="tab:talk"]');if(tb)tb.remove();document.querySelector('nav').classList.add('three');if(S.tab==='talk')S.tab='today';
+ document.querySelector('.homebar .btn').textContent='出発点へ帰る'}
+document.title='旅のしおり '+APPNAME+'（試作）';
+{const mt=document.querySelector('meta[name="apple-mobile-web-app-title"]');if(mt)mt.setAttribute('content',DOM?'旅のしおり 国内':'旅のしおり 海外')}
+render(true);
 if('serviceWorker' in navigator)window.addEventListener('load',()=>{navigator.serviceWorker.register('sw.js').catch(()=>{})});
