@@ -1,6 +1,6 @@
 {
- "name": "らくたび（試作）",
- "short_name": "らくたび",
+ "name": "らくたび・海外（試作）",
+ "short_name": "らくたび・海外",
  "start_url": "./",
  "scope": "./",
  "display": "standalone",
