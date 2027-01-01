@@ -3,14 +3,19 @@
    設定する値（Cloudflare の「変数とシークレット」に、種類「シークレット」で入れる）：
      GEMINI_KEY … AIの鍵（tabi-ai の Gemini API キー）
      MAPS_KEY   … 地図の鍵（Maps Platform API Key）
-   任意：ALLOWED_ORIGIN … 使えるアプリの場所。入れなければ下の値を使う */
+   任意：ALLOWED_ORIGIN … 使えるアプリの場所。入れなければ下の値を使う
+   鍵の扱い：
+   ・AIの鍵は、このサーバーから Google へ送る時にだけ使う。アプリ（ブラウザ）へは決して返さない。
+   ・地図の鍵は、ブラウザで地図を表示するために必要なので /config で返す。Google 側で、使える場所をアプリの場所だけに制限しておくこと。
+   ・鍵を記録（ログ）に書かない。応答は保存させない（no-store）。 */
 const DEFAULT_ORIGIN = 'https://akira11012000.github.io';
 const BASE = 'https://generativelanguage.googleapis.com/v1beta/';
 const hits = new Map();          // 使いすぎを防ぐための、かんたんな回数の記録
 let MODEL = null, MODEL_AT = 0;  // 使うAIのモデル（1時間ごとに選び直す）
 
 function cors(origin) {
-  return { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
+  return { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
+           'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
            'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '86400', 'Vary': 'Origin' };
 }
 function json(obj, status, origin) {
@@ -47,7 +52,7 @@ export default {
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors(allow) });
     if (url.pathname === '/' && request.method === 'GET')
       return new Response('tabi relay OK\nGEMINI_KEY: ' + (env.GEMINI_KEY ? 'set' : 'MISSING') + '\nMAPS_KEY: ' + (env.MAPS_KEY ? 'set' : 'MISSING') + '\n',
-        { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+        { headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } });
     if (origin !== allow) return json({ error: { message: 'このアプリ以外からは使えません。' } }, 403, allow);
     const ip = request.headers.get('CF-Connecting-IP') || 'x';
     if (limited(ip)) return json({ error: { message: '短い時間に回数が多すぎます。' } }, 429, allow);
@@ -70,6 +75,8 @@ export default {
         if (r.status === 404 && !env.GEMINI_MODEL) { MODEL = null; model = await pickModel(env); r = await call(model); }
         const j = await r.json().catch(() => ({}));
         j._model = model;
+        const out = JSON.stringify(j);
+        if (out.includes(env.GEMINI_KEY)) return json({ error: { message: 'relay error' } }, 502, allow);
         return json(j, r.status, allow);
       } catch (e) {
         return json(e.body || { error: { message: 'relay error' } }, e.status || 502, allow);

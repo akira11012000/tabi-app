@@ -47,7 +47,7 @@ const SOS=[
 ];
 
 /* ===== 状態 ===== */
-const VERSION='試作 0.17';
+const VERSION='試作 0.18';
 /* 中継サーバーの場所。入れると、AIの鍵と地図の鍵をサーバーが預かり、機器ごとの鍵の入力が要らなくなる */
 const RELAY='';
 let RELAYMODEL='';
@@ -333,7 +333,10 @@ const GKEY='tabi-gkey';
 const RMAPS='tabi-rmaps';
 const getKey=()=>{try{return (RELAY&&localStorage.getItem(RMAPS))||localStorage.getItem(GKEY)||''}catch(e){return ''}};
 /* 中継サーバーから地図の鍵を受け取る。次に開いた時にすぐ使えるよう、この端末にも控えておく */
-function relayInit(){if(!RELAY||!navigator.onLine)return;
+function relayInit(){if(!RELAY)return;
+ /* 中継サーバーを使う時は、この端末に残っている鍵を消す（鍵をアプリの側に置かないため） */
+ try{['tabi-aikey','tabi-aimodel','tabi-gkey'].forEach(k=>localStorage.removeItem(k))}catch(e){}
+ if(!navigator.onLine)return;
  fetch(RELAY+'/config').then(r=>r.ok?r.json():null).then(j=>{if(!j||!j.maps)return;let old='';try{old=localStorage.getItem(RMAPS)||'';localStorage.setItem(RMAPS,j.maps)}catch(e){}if(old!==j.maps)render(false)}).catch(()=>{})}
 const PV={el:null,pano:null,svc:null,forStop:null,home:null,loading:null,fail:''};
 window.gm_authFailure=()=>{PV.fail='Googleの鍵が正しくないか、設定が足りません。「Googleの設定」を見直してください。';svMsg(PV.fail)};
