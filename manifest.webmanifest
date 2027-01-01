@@ -1,6 +1,6 @@
 {
- "name": "旅のしおり（試作）",
- "short_name": "旅のしおり",
+ "name": "らくたび（試作）",
+ "short_name": "らくたび",
  "start_url": "./",
  "scope": "./",
  "display": "standalone",

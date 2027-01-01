@@ -47,13 +47,15 @@ const SOS=[
 ];
 
 /* ===== 状態 ===== */
-const VERSION='試作 0.19';
+const VERSION='試作 0.20';
 /* 中継サーバーの場所。入れると、AIの鍵と地図の鍵をサーバーが預かり、機器ごとの鍵の入力が要らなくなる */
 const RELAY='https://tabi-relay.golfpocketcoach.workers.dev';
 let RELAYMODEL='';
 /* アプリの種類：同じ中身を、設定で切り替える。?app=jp で国内旅行版（言葉の機能なし）、指定なしで海外旅行版 */
 const APP=new URLSearchParams(location.search).get('app')==='jp'?'jp':'abroad',DOM=APP==='jp';
 const APPNAME=DOM?'国内旅行版':'海外旅行版';
+/* 暫定のアプリ名（公開前に、同じ名前や商標がないかを確かめること） */
+const APPTITLE=DOM?'らくたび・国内':'らくたび・海外';
 const KEY=DOM?'tabi-jp':'tabi-v2'; /* 日程は、版ごとに別々に保存する */
 const clone=o=>JSON.parse(JSON.stringify(o));
 let S={tab:'today',idx:1,phase:'next',step:0,sim:false,cat:'ask',big:null,home:false,msg:'',
@@ -480,7 +482,7 @@ function vTrip(){
  <button class="btn" data-act="view:key" type="button">Googleの設定<small>${getKey()?'設定済み：地図、場所探し、ストリートビューにGoogleを使います':'まだ設定していません'}</small></button>
  <button class="btn" data-act="goaikey" type="button">AIの設定<small>${RELAY?'設定は要りません（中継サーバーを使います）':aiKey()?'設定済み':'まだ設定していません'}</small></button>
  <a class="btn" href="${DOM?'./':'./?app=jp'}">${DOM?'海外旅行版を開く':'国内旅行版を開く'}<small>日程は、版ごとに別々に保存されます</small></a>
- <p class="note">今の版：${VERSION}（${APPNAME}）</p><button class="btn" data-act="update" type="button">最新版に更新する</button>`;
+ <p class="note">${APPTITLE}　今の版：${VERSION}</p><button class="btn" data-act="update" type="button">最新版に更新する</button>`;
  if(N<2)return head+`<div class="card"><p class="how" style="margin:0">まだ場所がありません</p><p class="step-sub">まず、出発点にするホテルや駅を決めます。</p></div>
  <button class="btn main" data-act="view:add" type="button">出発点を決める</button>`+foot;
  const pts=S.stops.slice(0,-1).map((s,i)=>P(s,i===S.idx));
@@ -910,7 +912,7 @@ window.addEventListener('offline',()=>render(false));
 load();
 if(DOM){const tb=document.querySelector('.tab[data-act="tab:talk"]');if(tb)tb.remove();document.querySelector('nav').classList.add('three');if(S.tab==='talk')S.tab='today';
  document.querySelector('.homebar .btn').textContent='出発点へ帰る'}
-document.title='旅のしおり '+APPNAME+'（試作）';
-{const mt=document.querySelector('meta[name="apple-mobile-web-app-title"]');if(mt)mt.setAttribute('content',DOM?'旅のしおり 国内':'旅のしおり 海外')}
+document.title=APPTITLE+'（試作）';
+{const mt=document.querySelector('meta[name="apple-mobile-web-app-title"]');if(mt)mt.setAttribute('content',APPTITLE)}
 render(true);relayInit();
 if('serviceWorker' in navigator)window.addEventListener('load',()=>{navigator.serviceWorker.register('sw.js').catch(()=>{})});

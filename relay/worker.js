@@ -1,4 +1,4 @@
-/* 旅のしおり 中継サーバー（Cloudflare Workers）
+/* らくたび（暫定名。旧称：旅のしおり）中継サーバー（Cloudflare Workers）
    役割：AIの鍵と地図の鍵を預かり、アプリからの求めを取り次ぐ。鍵はアプリにもプログラムにも置かない。
    設定する値（Cloudflare の「変数とシークレット」に、種類「シークレット」で入れる）：
      GEMINI_KEY … AIの鍵（tabi-ai の Gemini API キー）
