@@ -47,7 +47,7 @@ const SOS=[
 ];
 
 /* ===== 状態 ===== */
-const VERSION='試作 0.8';
+const VERSION='試作 0.9';
 const KEY='tabi-v2';
 const clone=o=>JSON.parse(JSON.stringify(o));
 let S={tab:'today',idx:1,phase:'next',step:0,sim:false,cat:'ask',big:null,home:false,msg:'',
@@ -118,6 +118,7 @@ function arrow(mv,st){CUR={mv,st};const L=live(mv,st);return `<div class="compas
 let lastLive=0;
 function updateLive(){const now=Date.now();if(now-lastLive<200)return;lastLive=now;
  if(DOT&&GEO.pos)DOT.setLatLng([GEO.pos.lat,GEO.pos.lng]);
+ if(GM.dot&&GEO.pos)GM.dot.setPosition({lat:GEO.pos.lat,lng:GEO.pos.lng});
  if(!CUR||!$('arrowG'))return;const L=live(CUR.mv,CUR.st);
  $('arrowG').setAttribute('transform',`rotate(${L.rot} 60 60)`);$('liveBig').textContent=L.big;$('liveSub').textContent=L.cap;
  $('northT').setAttribute('visibility',L.turn?'hidden':'visible');if($('nearMsg'))$('nearMsg').hidden=!L.close}
@@ -144,9 +145,43 @@ function makeLocal(mine){
 let MAPCFG=null,LMAP=null,DOT=null,FIT=null;
 function mapBox(pts,line){MAPCFG={pts,line};return `<div class="mapwrap"><div class="lmap" id="map"></div><button class="maplink" data-act="refit" type="button">地図を元の位置に戻す</button></div>`}
 const P=(st,main)=>({lat:st.lat,lng:st.lng,mark:st.mark,main});
+/* 鍵がある時は Google の地図、ない時は OpenStreetMap の地図を使う。
+   Google で探した場所は Google の地図にだけ表示する（Googleの決まり） */
+const GM={el:null,map:null,items:[],dot:null};
 function drawMap(){
  if(LMAP){try{LMAP.remove()}catch(e){}LMAP=null;DOT=null}
- const el=$('map');if(!el||!MAPCFG||!window.L)return;
+ GM.dot=null;FIT=null;
+ const el=$('map');if(!el||!MAPCFG)return;
+ if(!getKey()){drawLeaflet(el);return}
+ if(!online()){el.classList.add('nomap');el.textContent='通信がないので、地図は表示できません。下の矢印と距離を使ってください。';return}
+ drawGoogle(el,MAPCFG)}
+function drawGoogle(el,cfg){
+ el.classList.add('nomap');el.textContent='地図を読み込んでいます…';
+ ensureMaps(getKey()).then(()=>{
+  if(!document.body.contains(el)||MAPCFG!==cfg)return;
+  const g=google.maps;
+  if(!GM.el){GM.el=document.createElement('div');GM.el.className='gmap';
+   /* 地図の部品は1つだけ作って使い回す（読み込み回数を増やさないため） */
+   GM.map=new g.Map(GM.el,{center:{lat:cfg.pts[0].lat,lng:cfg.pts[0].lng},zoom:15,disableDefaultUI:true,zoomControl:true,gestureHandling:'greedy',clickableIcons:false})}
+  el.textContent='';el.classList.remove('nomap');el.appendChild(GM.el);
+  GM.items.forEach(o=>o.setMap(null));GM.items=[];g.event.clearListeners(GM.map,'click');
+  const m=GM.map,bounds=new g.LatLngBounds(),dotIcon=(fill,stroke,scale)=>({path:g.SymbolPath.CIRCLE,scale,fillColor:fill,fillOpacity:1,strokeColor:stroke,strokeWeight:3});
+  if(cfg.line)GM.items.push(new g.Polyline({map:m,path:cfg.line.map(p=>({lat:p[0],lng:p[1]})),strokeOpacity:0,icons:[{icon:{path:'M 0,-1 0,1',strokeOpacity:1,strokeColor:'#0b5d7a',scale:3},offset:'0',repeat:'14px'}]}));
+  cfg.pts.forEach(p=>{const pos={lat:p.lat,lng:p.lng};bounds.extend(pos);
+   GM.items.push(new g.Marker({map:m,position:pos,clickable:false,zIndex:p.main?500:100,icon:dotIcon(p.main?'#0b5d7a':'#ffffff',p.main?'#ffffff':'#14232b',p.main?19:17),label:{text:String(p.mark),color:p.main?'#ffffff':'#14232b',fontWeight:'900',fontSize:'16px'}}))});
+  const main=cfg.pts.find(p=>p.main)||cfg.pts[0];
+  if(GEO.pos&&dist(GEO.pos,main)<NEAR){GM.dot=new g.Marker({map:m,position:{lat:GEO.pos.lat,lng:GEO.pos.lng},clickable:false,zIndex:900,icon:dotIcon('#1a73e8','#ffffff',9)});GM.items.push(GM.dot);bounds.extend(GM.dot.getPosition())}
+  if(cfg.pick){let pm=null;m.addListener('click',e=>{PICK={lat:e.latLng.lat(),lng:e.latLng.lng()};
+    if(pm)pm.setPosition(e.latLng);else{pm=new g.Marker({map:m,position:e.latLng,clickable:false,zIndex:950,icon:dotIcon('#0b5d7a','#ffffff',19),label:{text:'＋',color:'#ffffff',fontWeight:'900',fontSize:'18px'}});GM.items.push(pm)}
+    const t=$('pickMsg');if(t)t.textContent='場所に印を付けました。名前を入れて、下のボタンを押してください。'})}
+  FIT=()=>{g.event.trigger(m,'resize');
+   if(cfg.pick){m.setCenter({lat:cfg.center[0],lng:cfg.center[1]});m.setZoom(15)}
+   else if(cfg.pts.length>1||GM.dot)m.fitBounds(bounds,44);
+   else{m.setCenter(bounds.getCenter());m.setZoom(17)}};
+  FIT();
+ }).catch(()=>{if(document.body.contains(el)){el.classList.add('nomap');el.textContent=PV.fail||'地図を読み込めませんでした。通信と「Googleの設定」を確かめてください。'}})}
+function drawLeaflet(el){
+ if(!window.L)return;
  try{
   const m=L.map(el,{zoomControl:true,scrollWheelZoom:false});
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).addTo(m);
@@ -169,7 +204,7 @@ function drawMap(){
 const GKEY='tabi-gkey';
 const getKey=()=>{try{return localStorage.getItem(GKEY)||''}catch(e){return ''}};
 const PV={el:null,pano:null,svc:null,forStop:null,home:null,loading:null,fail:''};
-window.gm_authFailure=()=>{PV.fail='Googleの鍵が正しくないか、設定が足りません。「ストリートビューの設定」を見直してください。';svMsg(PV.fail)};
+window.gm_authFailure=()=>{PV.fail='Googleの鍵が正しくないか、設定が足りません。「Googleの設定」を見直してください。';svMsg(PV.fail)};
 function svMsg(t){const m=$('panoMsg');if(m)m.textContent=t||''}
 function ensureMaps(key){
  if(window.google&&google.maps&&google.maps.StreetViewPanorama)return Promise.resolve();
@@ -178,7 +213,7 @@ function ensureMaps(key){
   const t=setTimeout(()=>{PV.loading=null;ng(new Error('timeout'))},20000);
   window.__gmReady=()=>{clearTimeout(t);ok()};
   const s=document.createElement('script');s.async=true;
-  s.src='https://maps.googleapis.com/maps/api/js?key='+enc(key)+'&v=weekly&language=ja&callback=__gmReady';
+  s.src='https://maps.googleapis.com/maps/api/js?key='+enc(key)+'&v=weekly&language=ja&libraries=places&callback=__gmReady';
   s.onerror=()=>{clearTimeout(t);PV.loading=null;ng(new Error('load'))};
   document.head.appendChild(s)});
  return PV.loading}
@@ -193,7 +228,7 @@ function mountPano(st){
    PV.svc=new google.maps.StreetViewService()}
   slot.appendChild(PV.el);google.maps.event.trigger(PV.pano,'resize');
   if(PV.forStop!==st.id){PV.forStop=st.id;lookAt(st)}else svMsg(PV.fail)
- }).catch(()=>svMsg('ストリートビューを読み込めませんでした。通信と「ストリートビューの設定」を確かめてください。'))}
+ }).catch(()=>svMsg('ストリートビューを読み込めませんでした。通信と「Googleの設定」を確かめてください。'))}
 function lookAt(st){
  PV.svc.getPanorama({location:{lat:st.lat,lng:st.lng},radius:120,preference:'nearest',source:'outdoor'}).then(({data})=>{
   const ll=data.location.latLng,h=bearing({lat:ll.lat(),lng:ll.lng()},st);
@@ -269,7 +304,7 @@ function vToday(){
    <p class="note">着いたらこの画面に戻り、下の「着きました」を押してください。</p>
    <button class="btn soft" data-act="arrive" type="button">着きました</button><button class="btn" data-act="back" type="button">やめて戻る</button>`;
   return `<p class="note">通信がないので、アプリの案内を表示しています。${mv.steps?'道順は例です。':'曲がり角の案内はありません。'}</p>
-   ${mv.steps?stepper():head}${arrow(mv,st)}<div class="card">${legMap(pr,st)}<p class="note" style="margin-top:8px">通信がない時は、地図の絵が出ないことがあります。</p></div>${geoBar()}
+   ${mv.steps?stepper():head}${arrow(mv,st)}<div class="card">${legMap(pr,st)}</div>${geoBar()}
    <button class="btn ${!mv.steps||last?'main':'soft'}" data-act="arrive" type="button">着きました</button><button class="btn" data-act="talk:ask" type="button">道をたずねるひとこと</button><button class="btn" data-act="back" type="button">やめて戻る</button>`}
  const c=PH[catOf(st)];
  return `${placeCard('着きました',st)}
@@ -308,16 +343,16 @@ function vTrip(){
  <button class="btn" data-act="local:test" type="button">この近くで試しコースを作る<small>今いる場所のまわりに、歩いて試す地点を2つ置きます</small></button>
  ${S.local?`<button class="btn" data-act="reset" type="button">サンフランシスコの見本に戻す</button>`:''}
  <h2>これから作る機能</h2><div class="soon">旅の準備（保存と点検）<em>段階4</em></div><div class="soon">思い出アルバム<em>段階5</em></div>
- <button class="btn" data-act="view:key" type="button">ストリートビューの設定<small>${getKey()?'設定済み':'まだ設定していません'}</small></button>
+ <button class="btn" data-act="view:key" type="button">Googleの設定<small>${getKey()?'設定済み：地図、場所探し、ストリートビューにGoogleを使います':'まだ設定していません'}</small></button>
  <p class="note">今の版：${VERSION}</p><button class="btn" data-act="update" type="button">最新版に更新する</button>`}
 function vAdd(){
  let h=`<div class="card"><label class="eyebrow" for="q">行きたい場所の名前を入れてください</label>
- <textarea id="q" rows="2" placeholder="${S.local?'例：東京駅、上野動物園':'例：Pier 39、コイトタワー'}">${esc(S.q)}</textarea>
- <p class="note">キーボードのマイクを押すと、声でも入れられます。${S.local?'駅や施設の名前を、1つずつ入れてください。':'英語の名前のほうが見つかりやすいです。'}</p></div>
+ <textarea id="q" rows="2" placeholder="${S.local?'例：東京駅、上野動物園':'例：ピア39、コイトタワー'}">${esc(S.q)}</textarea>
+ <p class="note">キーボードのマイクを押すと、声でも入れられます。${getKey()?'Googleマップで探す時と同じ言葉で、1つずつ入れてください。':S.local?'駅や施設の名前を、1つずつ入れてください。':'英語の名前のほうが見つかりやすいです。'}</p></div>
  <button class="btn main" data-act="find" type="button" ${S.busy?'disabled':''}>${S.busy?'探しています…':'場所を探す'}</button>`;
- if(S.cands){h+=S.cands.length?`<h2>ここですか</h2><p class="note">地図のデータ（OpenStreetMap）から探しました。違う場所なら「いいえ」を押してください。</p>`:`<p class="toast">場所が見つかりませんでした。下の「地図を押して場所を決める」を使うか、名前を変えて入れてください。</p>`;
+ if(S.cands){h+=S.cands.length?`<h2>ここですか</h2><p class="note">${getKey()&&!FINDNOTE?'Googleマップのデータから探しました。':'地図のデータ（OpenStreetMap）から探しました。'}違う場所なら「いいえ」を押してください。</p>`:`<p class="toast">場所が見つかりませんでした。下の「地図を押して場所を決める」を使うか、名前を変えて入れてください。</p>`;
   S.cands.forEach((c,i)=>{h+=`<div class="card"><p class="place" style="font-size:25px">${esc(c.ja)}</p><p class="place-en">${c.en!==c.ja?esc(c.en):''}</p><p class="step-sub">${esc(c.desc)}</p><p class="note">出発点から約${fmtM(round50(c.d||0))}</p>
-  <div class="stack"><a class="btn" href="${gFind(c.lat.toFixed(6)+','+c.lng.toFixed(6))}" target="_blank" rel="noopener">Googleマップで確かめる</a>
+  <div class="stack"><a class="btn" href="${gFind(c.q||(c.lat.toFixed(6)+','+c.lng.toFixed(6)))}" target="_blank" rel="noopener">Googleマップで確かめる</a>
   <button class="btn soft" data-act="add:${i}" type="button">はい、旅程に足す</button><button class="btn" data-act="drop:${i}" type="button">いいえ</button></div></div>`})}
  return h+`<button class="btn soft" data-act="view:pick" type="button">地図を押して場所を決める<small>名前で見つからない時に使います</small></button><button class="btn" data-act="view:list" type="button">旅程に戻る</button>`}
 function vPreview(){
@@ -365,9 +400,9 @@ function vHome(){
  <button class="btn" data-act="closehome" type="button">元の画面に戻る</button>`}
 
 function render(top){
- SAY=[];MAPCFG=null;CUR=null;SVSTOP=null;if(PV.el&&PV.el.parentNode)PV.el.parentNode.removeChild(PV.el);
+ SAY=[];MAPCFG=null;CUR=null;SVSTOP=null;if(PV.el&&PV.el.parentNode)PV.el.parentNode.removeChild(PV.el);if(GM.el&&GM.el.parentNode)GM.el.parentNode.removeChild(GM.el);
  const on=online();
- const titles={today:'今日',trip:{list:'旅程',add:'場所を足す',edit:'順番を直す',pv:'下見の旅',key:'下見の設定',pick:'地図で場所を決める'}[S.view]||'旅程',talk:'話す',sos:'緊急カード'};
+ const titles={today:'今日',trip:{list:'旅程',add:'場所を足す',edit:'順番を直す',pv:'下見の旅',key:'Googleの設定',pick:'地図で場所を決める'}[S.view]||'旅程',talk:'話す',sos:'緊急カード'};
  $('title').textContent=S.home?'ホテルへ帰る':titles[S.tab];
  $('net').className='net'+(on?'':' off');
  $('net').innerHTML=`<i></i>${on?'通信あり':'通信なし'}`;
@@ -402,7 +437,22 @@ async function searchPhoton(text){
  const j=await res.json();
  return ((j&&j.features)||[]).map(f=>{const p=f.properties||{},g=(f.geometry&&f.geometry.coordinates)||[];
   return {ja:p.name||'',en:p.name||'',k:kindOf(p.osm_key,p.osm_value),lat:+g[1],lng:+g[0],desc:[p.street,p.district||p.city].filter(Boolean).join('、')}})}
+/* Google の場所検索（Places API (New) のテキスト検索）。鍵がある時に使う */
+const GTYPE={cafe:'cafe',coffee_shop:'cafe',bakery:'cafe',museum:'museum',art_gallery:'museum',shopping_mall:'shop',store:'shop',department_store:'shop',supermarket:'shop',market:'shop'};
+async function searchGoogle(text){
+ await ensureMaps(getKey());
+ const c0=S.stops[0];
+ const {places}=await google.maps.places.Place.searchByText({textQuery:text,fields:['displayName','location','formattedAddress','primaryType'],locationBias:{lat:c0.lat,lng:c0.lng},language:'ja',maxResultCount:5});
+ return (places||[]).filter(p=>p&&p.location).map(p=>{const lat=p.location.lat(),lng=p.location.lng(),nm=String(p.displayName||'').slice(0,40),ad=String(p.formattedAddress||'').replace(/^日本、\s*/,'').replace(/^〒\d{3}-\d{4}\s*/,'');
+  const t=String(p.primaryType||'');
+  return {ja:nm,en:nm,k:GTYPE[t]||(/restaurant|food|bar|meal/.test(t)?'meal':'sight'),lat,lng,d:dist(c0,{lat,lng}),desc:ad.slice(0,60),q:(nm+' '+ad).slice(0,120),pid:p.id||'',src:'g'}}).filter(c=>c.ja)}
 async function findPlaces(text){
+ if(getKey()){try{const r=await searchGoogle(text);FINDNOTE='';return r}
+  catch(e){FINDNOTE='Googleの場所検索が使えなかったので、別の地図データで探しました。Google Cloudで「Places API (New)」が有効かを確かめてください。'}}
+ else FINDNOTE='';
+ return findOsm(text)}
+let FINDNOTE='';
+async function findOsm(text){
  const rs=await Promise.allSettled([searchNominatim(text),searchPhoton(text)]);
  if(rs.every(r=>r.status==='rejected'))throw new Error('search');
  const c0=S.stops[0],out=[];
@@ -415,7 +465,7 @@ async function findPlaces(text){
 function addStop(c){
  const N=S.stops.length;let best=0,bd=Infinity;
  for(let i=0;i<N-1;i++){const d=dist(S.stops[i],c);if(d<bd){bd=d;best=i}}
- S.stops.splice(best+1,0,{id:'u'+Date.now(),k:c.k,ja:c.ja,en:c.en,q:c.lat.toFixed(6)+','+c.lng.toFixed(6),lat:c.lat,lng:c.lng,desc:c.desc});
+ S.stops.splice(best+1,0,{id:'u'+Date.now(),k:c.k,ja:c.ja,en:c.en,q:c.q||(c.lat.toFixed(6)+','+c.lng.toFixed(6)),pid:c.pid||'',src:c.src||'',lat:c.lat,lng:c.lng,desc:c.desc});
  remark();S.idx=1;S.phase='next';S.step=0;
  return S.stops[best].ja}
 
@@ -454,7 +504,7 @@ document.addEventListener('click',e=>{
   if(!S.q.trim()){S.msg='行きたい場所の名前を入れてください。';top=false}
   else if(!online()){S.msg='通信がないので、場所を探せません。通信がある所でお試しください。';top=false}
   else{S.busy=true;S.cands=null;top=false;
-   findPlaces(S.q.trim()).then(r=>{S.cands=r}).catch(()=>{S.cands=null;S.msg='場所を探せませんでした。少し待ってから、もう一度押してください。'})
+   findPlaces(S.q.trim()).then(r=>{S.cands=r;S.msg=FINDNOTE}).catch(()=>{S.cands=null;S.msg='場所を探せませんでした。少し待ってから、もう一度押してください。'})
    .finally(()=>{S.busy=false;render(false)})}}
  else if(a==='add'){const c=S.cands[+v];const after=addStop(c);S.cands.splice(+v,1);S.msg=`「${c.ja}」を「${after}」の次に足しました。`}
  else if(a==='drop'){S.cands.splice(+v,1);top=false}
