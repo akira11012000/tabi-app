@@ -1,8 +1,8 @@
 /* 設計：1画面に1つのこと。主ボタンは海の青、帰るは琥珀、緊急は赤。本文19px以上、訳文28px以上。 */
-:root{--paper:#f1f4f3;--card:#fff;--ink:#14232b;--muted:#4d5f68;--line:#cbd6d6;--sea:#0b5d7a;--on-sea:#fff;--sea-soft:#dcebf0;--home:#8a4b00;--home-soft:#fbe9cf;--alert:#b3261e;--alert-soft:#fde7e4;
+:root{--good:#1f6f3f;--good-soft:#dff2e4;--paper:#f1f4f3;--card:#fff;--ink:#14232b;--muted:#4d5f68;--line:#cbd6d6;--sea:#0b5d7a;--on-sea:#fff;--sea-soft:#dcebf0;--home:#8a4b00;--home-soft:#fbe9cf;--alert:#b3261e;--alert-soft:#fde7e4;
 --ja:"Zen Kaku Gothic New","Hiragino Sans","Yu Gothic",sans-serif;--en:"Atkinson Hyperlegible","Helvetica Neue",Arial,sans-serif}
-@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--paper:#0f1a1f;--card:#18262d;--ink:#eef3f3;--muted:#a9b8bd;--line:#364951;--sea:#7cc7e0;--on-sea:#06222c;--sea-soft:#1d3a45;--home:#f0b561;--home-soft:#3a2a12;--alert:#ff8a80;--alert-soft:#40201d}}
-:root[data-theme="dark"]{color-scheme:dark;--paper:#0f1a1f;--card:#18262d;--ink:#eef3f3;--muted:#a9b8bd;--line:#364951;--sea:#7cc7e0;--on-sea:#06222c;--sea-soft:#1d3a45;--home:#f0b561;--home-soft:#3a2a12;--alert:#ff8a80;--alert-soft:#40201d}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--good:#8fd6a5;--good-soft:#173323;--paper:#0f1a1f;--card:#18262d;--ink:#eef3f3;--muted:#a9b8bd;--line:#364951;--sea:#7cc7e0;--on-sea:#06222c;--sea-soft:#1d3a45;--home:#f0b561;--home-soft:#3a2a12;--alert:#ff8a80;--alert-soft:#40201d}}
+:root[data-theme="dark"]{color-scheme:dark;--good:#8fd6a5;--good-soft:#173323;--paper:#0f1a1f;--card:#18262d;--ink:#eef3f3;--muted:#a9b8bd;--line:#364951;--sea:#7cc7e0;--on-sea:#06222c;--sea-soft:#1d3a45;--home:#f0b561;--home-soft:#3a2a12;--alert:#ff8a80;--alert-soft:#40201d}
 *{box-sizing:border-box}html,body{height:100%;margin:0}
 body{background:var(--paper);color:var(--ink);font:500 19px/1.6 var(--ja);-webkit-text-size-adjust:100%}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
@@ -105,3 +105,13 @@ input[type=text]:focus-visible{outline:4px solid var(--home);outline-offset:2px}
 .lmap.tall{height:380px}
 .gmap{width:100%;height:100%;border-radius:10px}
 .lmap.nomap{display:grid;place-items:center;padding:16px;text-align:center;font-size:17px;color:var(--muted);height:auto;min-height:90px}
+
+/* AI英会話：3段階の判定 */
+.lv{display:inline-block;font-weight:900;font-size:21px;border-radius:999px;padding:4px 16px;margin:12px 0 4px;border:2px solid}
+.lv.ok{background:var(--good-soft);border-color:var(--good);color:var(--ink)}
+.lv.ok::before{content:"◎ "}
+.lv.mid{background:var(--home-soft);border-color:var(--home);color:var(--ink)}
+.lv.mid::before{content:"○ "}
+.lv.ng{background:var(--alert-soft);border-color:var(--alert);color:var(--ink)}
+.lv.ng::before{content:"△ "}
+#big .btn{flex:none}

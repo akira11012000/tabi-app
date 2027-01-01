@@ -47,7 +47,7 @@ const SOS=[
 ];
 
 /* ===== 状態 ===== */
-const VERSION='試作 0.10';
+const VERSION='試作 0.11';
 const KEY='tabi-v2';
 const clone=o=>JSON.parse(JSON.stringify(o));
 let S={tab:'today',idx:1,phase:'next',step:0,sim:false,cat:'ask',big:null,home:false,msg:'',
@@ -377,11 +377,201 @@ function vPreview(){
  ${moves.replace('btn main','btn soft')}
  <button class="btn" data-act="view:list" type="button">下見を終えて旅程に戻る</button>`}
 
+
+/* ===== AI（Gemini）：英会話の練習と翻訳 =====
+   鍵はこの端末だけに保存する。呼び出しは aiCall にまとめてあり、あとで中継サーバー経由に差し替えられる。 */
+const AIKEY='tabi-aikey',AIMODEL='tabi-aimodel',AIBASE='https://generativelanguage.googleapis.com/v1beta/';
+const aiKey=()=>{try{return localStorage.getItem(AIKEY)||''}catch(e){return ''}};
+const aiModel=()=>{try{return localStorage.getItem(AIMODEL)||''}catch(e){return ''}};
+function aiErr(status,body){
+ const m=body&&body.error&&body.error.message?String(body.error.message).slice(0,160):'';
+ if(status===429)return 'AIの無料枠の上限に達したか、短い時間に回数が多すぎます。しばらく待ってから試してください。';
+ if(status===400||status===401||status===403)return 'AIの鍵が正しくないか、使えない設定です。「AIの設定」を見直してください。'+(m?'（'+m+'）':'');
+ if(status===404)return '使えるAIのモデルが見つかりませんでした。「AIの設定」で「接続を確かめる」を押してください。';
+ return 'AIに接続できませんでした。通信を確かめて、もう一度試してください。'+(m?'（'+m+'）':'')}
+async function aiPickModel(){
+ const r=await fetch(AIBASE+'models?pageSize=200',{headers:{'x-goog-api-key':aiKey()}});
+ const j=await r.json().catch(()=>null);
+ if(!r.ok)throw new Error(aiErr(r.status,j));
+ const ver=n=>{const m=/gemini-(\d+(?:\.\d+)?)/.exec(n);return m?parseFloat(m[1]):0};
+ const ok=(j.models||[]).filter(m=>(m.supportedGenerationMethods||[]).includes('generateContent')).map(m=>String(m.name).replace(/^models\//,''))
+  .filter(n=>/^gemini-/.test(n)&&!/preview|exp|tts|image|live|audio|embedding|robotics|computer/.test(n));
+ const rank=n=>(/flash-lite/.test(n)?2:/flash/.test(n)?1:0)*100+ver(n);
+ ok.sort((a,b)=>rank(b)-rank(a));
+ if(!ok.length)throw new Error('この鍵で使えるAIのモデルが見つかりませんでした。');
+ try{localStorage.setItem(AIMODEL,ok[0])}catch(e){}
+ return ok[0]}
+async function aiCall(parts,retry){
+ if(!aiKey())throw new Error('AIの設定がまだです。');
+ const model=aiModel()||await aiPickModel();
+ const r=await fetch(AIBASE+'models/'+model+':generateContent',{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':aiKey()},
+  body:JSON.stringify({contents:[{role:'user',parts}],generationConfig:{responseMimeType:'application/json',temperature:0.4,maxOutputTokens:1200}})});
+ const j=await r.json().catch(()=>null);
+ if(r.status===404&&!retry){try{localStorage.removeItem(AIMODEL)}catch(e){}return aiCall(parts,true)}
+ if(!r.ok)throw new Error(aiErr(r.status,j));
+ const text=(((j.candidates||[])[0]||{}).content||{}).parts;
+ const out=(text||[]).filter(p=>p&&typeof p.text==='string'&&!p.thought).map(p=>p.text).join('');
+ const a=out.indexOf('{'),b=out.lastIndexOf('}');
+ if(a<0||b<=a)throw new Error('AIの返事を読み取れませんでした。もう一度試してください。');
+ try{return JSON.parse(out.slice(a,b+1))}catch(e){throw new Error('AIの返事を読み取れませんでした。もう一度試してください。')}}
+
+/* 録音：止めたら 16kHz・モノラルの WAV に直して送る（機種による形式の違いをなくすため） */
+const REC={mr:null,chunks:[],stream:null,timer:null,cb:null};
+async function recStart(onDone){
+ if(!navigator.mediaDevices||!window.MediaRecorder)throw new Error('この端末では録音が使えません。文字で入力してください。');
+ let stream;try{stream=await navigator.mediaDevices.getUserMedia({audio:true})}catch(e){throw new Error('マイクの利用が許可されていません。iPhoneの「設定」でマイクを許可するか、文字で入力してください。')}
+ REC.stream=stream;REC.chunks=[];REC.cb=onDone;REC.mr=new MediaRecorder(stream);
+ REC.mr.ondataavailable=e=>{if(e.data&&e.data.size)REC.chunks.push(e.data)};
+ REC.mr.onstop=async()=>{clearTimeout(REC.timer);stream.getTracks().forEach(t=>t.stop());
+  const blob=new Blob(REC.chunks,{type:REC.mr.mimeType||'audio/mp4'});REC.mr=null;
+  try{REC.cb(await toWav(blob),null)}catch(e){REC.cb(null,new Error('録音を読み取れませんでした。もう一度試すか、文字で入力してください。'))}};
+ REC.mr.start();REC.timer=setTimeout(()=>recStop(),20000)}
+function recStop(){if(REC.mr&&REC.mr.state!=='inactive')REC.mr.stop()}
+async function toWav(blob){
+ const AC=window.AudioContext||window.webkitAudioContext,ac=new AC();
+ const buf=await new Promise(async(ok,ng)=>{try{const ab=await blob.arrayBuffer();const p=ac.decodeAudioData(ab,ok,ng);if(p&&p.then)p.then(ok,ng)}catch(e){ng(e)}});
+ try{ac.close()}catch(e){}
+ const rate=16000,len=Math.max(1,Math.ceil(buf.duration*rate));
+ const OC=window.OfflineAudioContext||window.webkitOfflineAudioContext,oc=new OC(1,len,rate),src=oc.createBufferSource();
+ src.buffer=buf;src.connect(oc.destination);src.start();
+ const out=(await oc.startRendering()).getChannelData(0);
+ const dv=new DataView(new ArrayBuffer(44+out.length*2)),w=(o,s)=>{for(let i=0;i<s.length;i++)dv.setUint8(o+i,s.charCodeAt(i))};
+ w(0,'RIFF');dv.setUint32(4,36+out.length*2,true);w(8,'WAVEfmt ');dv.setUint32(16,16,true);dv.setUint16(20,1,true);dv.setUint16(22,1,true);
+ dv.setUint32(24,rate,true);dv.setUint32(28,rate*2,true);dv.setUint16(32,2,true);dv.setUint16(34,16,true);w(36,'data');dv.setUint32(40,out.length*2,true);
+ for(let i=0;i<out.length;i++){const v=Math.max(-1,Math.min(1,out[i]));dv.setInt16(44+i*2,v<0?v*0x8000:v*0x7fff,true)}
+ const u8=new Uint8Array(dv.buffer);let bin='';for(let i=0;i<u8.length;i+=0x8000)bin+=String.fromCharCode.apply(null,u8.subarray(i,i+0x8000));
+ return {mimeType:'audio/wav',data:btoa(bin)}}
+
+/* 練習の場面。最初のひとことは決めておき、AIの呼び出し回数を減らす */
+const SCENES={
+ cafe:{t:'カフェで注文する',role:'a friendly cafe staff member',goal:'飲み物を1つ注文して、店内で飲むと伝える',en:'Hi! What can I get for you?',ja:'いらっしゃいませ。ご注文は何にしますか。',hint:'cafe'},
+ meal:{t:'レストランで席に着く',role:'a restaurant host',goal:'人数を伝えて、席に案内してもらう',en:'Good evening. How many people?',ja:'こんばんは。何名様ですか。',hint:'meal'},
+ subway:{t:'駅で切符を買う',role:'a station ticket agent',goal:'行き先を伝えて、切符を1枚買う',en:'Hello. Where are you going?',ja:'こんにちは。どちらまで行きますか。',hint:'subway'},
+ hotel:{t:'ホテルでチェックインする',role:'a hotel front desk clerk',goal:'予約があると伝えて、名前を言う',en:'Welcome. Do you have a reservation?',ja:'ようこそ。ご予約はありますか。',hint:'hotel'},
+ ask:{t:'道をたずねる',role:'a kind local person on the street',goal:'行きたい場所を伝えて、方向を教えてもらう',en:'Hi, do you need some help?',ja:'こんにちは。何かお困りですか。',hint:'ask'},
+ museum:{t:'美術館で入場券を買う',role:'a museum ticket staff member',goal:'人数を伝えて、入場券を買う',en:'Hello. How many tickets?',ja:'こんにちは。何枚ですか。',hint:'museum'},
+ shop:{t:'店で買い物をする',role:'a shop clerk',goal:'値段をたずねて、買うと伝える',en:'Hi there. Can I help you?',ja:'いらっしゃいませ。何かお探しですか。',hint:'shop'}
+};
+const LEVELS={3:['伝わりました','ok'],2:['もう少しで伝わります','mid'],1:['言い直してみましょう','ng']};
+const T={view:'home',scene:null,staff:null,turns:0,last:null,done:false,busy:false,rec:false,hint:false,err:'',log:[],dir:'ja-en',tr:null};
+function chatPrompt(sc,hasAudio,text){
+ return `You are role-playing as ${sc.role} to help a Japanese senior traveler practice travel English. Their English is below intermediate level.
+The traveler's goal in this scene (in Japanese): ${sc.goal}
+Conversation so far:
+${T.log.map(l=>(l.who==='staff'?'Staff: ':'Traveler: ')+l.text).join('\n')}
+The traveler's newest reply is ${hasAudio?'in the attached audio recording':'this typed text: '+JSON.stringify(text)}.
+Do the following and answer with ONE JSON object only:
+- "heard": exactly what the traveler said (transcribe the audio as spoken; keep Japanese if they spoke Japanese; empty string if nothing can be heard).
+- "level": 3 if a real staff member would clearly understand, 2 if they would probably understand with some effort or something important is missing, 1 if they would not understand, or it was not English, or nothing was heard. Judge only whether it communicates. Be generous about accent and small grammar mistakes.
+- "feedback_ja": one or two short, warm sentences in polite Japanese (です・ます) saying concretely what worked or what to change.
+- "better_en": one simple natural English sentence (10 words or fewer) the traveler could say at this point.
+- "better_kana": how to read better_en in katakana.
+- "staff_en": if level is 2 or 3, your next line as the staff member (12 words or fewer, simple words) that moves toward the goal. If level is 1, say the previous staff line again in simpler words.
+- "staff_ja": Japanese translation of staff_en.
+- "done": true if the goal has been reached or this was the traveler's reply number 4 or later; otherwise false. This is reply number ${T.turns+1}.`}
+function transPrompt(dir,hasAudio,text){
+ return dir==='ja-en'
+ ?`Translate this Japanese, said by a senior traveler abroad, into simple, polite, natural English that staff will understand at once (15 words or fewer if possible). Japanese: ${JSON.stringify(text)}
+Answer with ONE JSON object only: {"out": the English sentence, "kana": how to read it in katakana}`
+ :`A local person spoke to a Japanese traveler in English. Their words are ${hasAudio?'in the attached audio recording':'this text: '+JSON.stringify(text)}.
+Answer with ONE JSON object only: {"heard": what they said in English (empty string if nothing can be heard), "out": a short, plain Japanese translation in polite form}`}
+function aiGate(){return aiKey()?'':`<div class="card"><p class="how" style="margin:0">AIの設定がまだです</p><p class="step-sub">英会話の練習と翻訳には、AIの鍵が必要です。</p></div><button class="btn main" data-act="tv:aikey" type="button">AIの設定を開く</button>`}
+function vAiKey(){
+ const k=aiKey();
+ return `<div class="card"><p class="eyebrow">今の状態</p><p class="how" style="margin:0">${k?'設定済み（末尾 …'+esc(k.slice(-4))+'）':'まだ設定していません'}</p>${k&&aiModel()?`<p class="note">使うモデル：${esc(aiModel())}</p>`:''}</div>
+ <div class="card"><label class="eyebrow" for="aikey">AIの鍵（Gemini API キー）</label>
+ <input id="aikey" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="鍵を貼り付けます">
+ <p class="note">鍵は、このiPhoneの中だけに保存します。地図用の鍵とは別のものです。チャットには貼らないでください。</p></div>
+ <button class="btn main" data-act="aisave" type="button">保存する</button>
+ ${k?`<button class="btn soft" data-act="aitest" type="button" ${T.busy?'disabled':''}>${T.busy?'確かめています…':'接続を確かめる'}</button><button class="btn" data-act="aidel" type="button">鍵を消す</button>`:''}
+ <button class="btn" data-act="tv:home" type="button">「話す」に戻る</button>
+ <p class="note">無料枠では、入力した内容がGoogleのサービス改善に使われることがあります。本名、住所、病気など、個人的なことは話さないでください。</p>`}
+function vPractice(){
+ return aiGate()||`<p class="note">場面を選ぶと、店員役のAIが英語で話しかけます。声か文字で答えると、伝わったかどうかを3段階で知らせます。</p>
+ ${Object.keys(SCENES).map(k=>`<button class="btn" data-act="scene:${k}" type="button" style="text-align:left">${SCENES[k].t}<small>${SCENES[k].goal}</small></button>`).join('')}
+ <button class="btn" data-act="tv:home" type="button">「話す」に戻る</button>`}
+function vChat(){
+ const sc=SCENES[T.scene],L=T.last;let h=`<div class="card"><p class="eyebrow">${sc.t}</p><p class="step-sub" style="margin:0">目標：${sc.goal}</p></div>`;
+ if(L){const lv=LEVELS[L.level]||LEVELS[1];const bi=SAY.push(L.better_en||'')-1;
+  h+=`<div class="card"><p class="eyebrow">あなたの言葉</p><p class="say" style="font-size:22px">${L.heard?esc(L.heard):'（聞き取れませんでした）'}</p>
+  <p class="lv ${lv[1]}">${lv[0]}</p><p class="step-sub">${esc(L.feedback_ja||'')}</p>
+  ${L.better_en?`<p class="eyebrow" style="margin-top:12px">こう言うと伝わります</p><div class="phrase"><p class="say">${esc(L.better_en)}</p><p class="kana">${esc(L.better_kana||'')}</p><button class="btn" data-act="say:${bi}" type="button">音を聞く</button></div>`:''}</div>`}
+ if(T.done)return h+`<div class="card"><p class="how" style="margin:0">練習が終わりました</p><p class="step-sub">おつかれさまでした。同じ場面をもう一度試すと、言葉が出やすくなります。</p></div>
+  <button class="btn main" data-act="scene:${T.scene}" type="button">同じ場面をもう一度</button><button class="btn" data-act="tv:practice" type="button">ほかの場面を選ぶ</button>`;
+ const si=SAY.push(T.staff.en)-1;
+ h+=`<div class="card phrase"><p class="eyebrow">相手の言葉（${T.turns+1}回目）</p><p class="say">${esc(T.staff.en)}</p><p class="ja">${esc(T.staff.ja)}</p><button class="btn" data-act="say:${si}" type="button">音を聞く</button></div>`;
+ if(T.err)h+=`<p class="toast">${esc(T.err)}</p>`;
+ if(T.busy)return h+`<div class="card"><p class="how" style="margin:0">AIが聞いています…</p></div>`;
+ if(T.rec)return h+`<div class="card"><p class="how" style="margin:0">録音しています</p><p class="step-sub">英語で答えてください。20秒で自動的に止まります。</p></div><button class="btn main" data-act="recstop" type="button">話し終えたら、ここを押す</button>`;
+ h+=`<button class="btn main" data-act="rec:chat" type="button">声で答える<small>押してから、英語で話します</small></button>
+ <div class="card"><label class="eyebrow" for="ans">文字で答える</label><input id="ans" type="text" autocomplete="off" autocapitalize="off" placeholder="英語で入力します"><button class="btn soft" data-act="chatsend" type="button" style="margin-top:8px">送る</button></div>`;
+ if(T.hint){const p=PH[sc.hint].p;h+=`<div class="card"><p class="eyebrow">ヒント（この場面で使えるひとこと）</p>${p.map(x=>`<p class="say" style="font-size:22px;margin:8px 0 0">${x[1]}</p><p class="ja">${x[0]}</p>`).join('')}</div>`}
+ else h+=`<button class="btn" data-act="hint" type="button">ヒントを見る</button>`;
+ return h+`<button class="btn" data-act="tv:practice" type="button">やめて場面を選ぶ</button>`}
+function vTrans(){
+ const g=aiGate();if(g)return g;
+ const ja=T.dir==='ja-en';
+ let h=`<div class="chips"><button class="chip ${ja?'on':''}" data-act="trdir:ja-en" type="button">日本語 → 英語</button><button class="chip ${ja?'':'on'}" data-act="trdir:en-ja" type="button">相手の英語 → 日本語</button></div>`;
+ if(T.err)h+=`<p class="toast">${esc(T.err)}</p>`;
+ if(T.busy)h+=`<div class="card"><p class="how" style="margin:0">訳しています…</p></div>`;
+ else if(T.rec)h+=`<div class="card"><p class="how" style="margin:0">録音しています</p><p class="step-sub">相手に話してもらってください。20秒で自動的に止まります。</p></div><button class="btn main" data-act="recstop" type="button">話し終えたら、ここを押す</button>`;
+ else if(ja)h+=`<div class="card"><label class="eyebrow" for="trin">伝えたいことを、日本語で入れてください</label><textarea id="trin" rows="2" placeholder="例：この電車は空港に行きますか"></textarea><p class="note">キーボードのマイクを押すと、声でも入れられます。</p></div><button class="btn main" data-act="trsend" type="button">英語にする</button>`;
+ else h+=`<button class="btn main" data-act="rec:trans" type="button">相手の言葉を録音する<small>押してから、相手に話してもらいます</small></button>
+ <div class="card"><label class="eyebrow" for="trin">または、相手の英語を文字で入れる</label><textarea id="trin" rows="2" autocapitalize="off"></textarea><button class="btn soft" data-act="trsend" type="button" style="margin-top:8px">日本語にする</button></div>`;
+ if(T.tr&&!T.busy){
+  if(T.tr.dir==='ja-en'){const i=SAY.push(T.tr.out)-1;h+=`<div class="card phrase"><p class="ja">${esc(T.tr.src)}</p><p class="say">${esc(T.tr.out)}</p><p class="kana">${esc(T.tr.kana||'')}</p>
+   <button class="btn" data-act="say:${i}" type="button">音を聞く</button><button class="btn soft" data-act="show:${i}" data-ja="${esc(T.tr.src)}" type="button">相手に大きく見せる</button></div>`}
+  else h+=`<div class="card"><p class="eyebrow">相手の言葉</p><p class="say en" style="font:700 22px/1.3 var(--en);margin:0">${T.tr.heard?esc(T.tr.heard):'（聞き取れませんでした）'}</p><p class="eyebrow" style="margin-top:12px">日本語では</p><p class="place" style="font-size:26px">${esc(T.tr.out||'')}</p></div>`}
+ return h+`<h2>相手に答えてもらう</h2><button class="btn" data-act="yn" type="button">「はい・いいえ」を相手に押してもらう<small>画面を相手に見せます</small></button>
+ <p class="note">AIの訳は、間違うことがあります。大事なことは、短い文で確かめ直してください。</p>
+ <button class="btn" data-act="tv:home" type="button">「話す」に戻る</button>`}
+function aiFail(e){T.busy=false;T.rec=false;T.err=(e&&e.message)||'うまくいきませんでした。もう一度試してください。';render(false)}
+function chatSend(audio,text){
+ const sc=SCENES[T.scene],scene=T.scene;T.busy=true;T.rec=false;T.err='';render(false);
+ const parts=[{text:chatPrompt(sc,!!audio,text)}];if(audio)parts.push({inlineData:audio});
+ aiCall(parts).then(r=>{if(T.scene!==scene||T.view!=='chat')return;
+  const lv=[1,2,3].includes(+r.level)?+r.level:1;
+  T.last={heard:String(r.heard||text||'').slice(0,200),level:lv,feedback_ja:String(r.feedback_ja||'').slice(0,200),better_en:String(r.better_en||'').slice(0,120),better_kana:String(r.better_kana||'').slice(0,160)};
+  T.log.push({who:'you',text:T.last.heard||'(not heard)'});T.turns++;T.hint=false;
+  if(r.staff_en){T.staff={en:String(r.staff_en).slice(0,160),ja:String(r.staff_ja||'').slice(0,160)};T.log.push({who:'staff',text:T.staff.en})}
+  T.done=!!r.done||T.turns>=5;T.busy=false;render(true)}).catch(aiFail)}
+function transSend(audio,text){
+ const dir=T.dir;T.busy=true;T.rec=false;T.err='';render(false);
+ const parts=[{text:transPrompt(dir,!!audio,text)}];if(audio)parts.push({inlineData:audio});
+ aiCall(parts).then(r=>{T.tr={dir,src:text||'',out:String(r.out||'').slice(0,300),kana:String(r.kana||'').slice(0,300),heard:String(r.heard||text||'').slice(0,300)};T.busy=false;render(false)}).catch(aiFail)}
+/* 「話す」の中の操作。処理したら true を返す */
+function aiAct(a,v,el){
+ if(a==='tv'){T.view=v;T.err='';T.rec=false;T.busy=false;recStop();render(true);return true}
+ if(a==='scene'){const sc=SCENES[v];Object.assign(T,{view:'chat',scene:v,staff:{en:sc.en,ja:sc.ja},turns:0,last:null,done:false,busy:false,rec:false,hint:false,err:'',log:[{who:'staff',text:sc.en}]});render(true);return true}
+ if(a==='hint'){T.hint=true;render(false);return true}
+ if(a==='rec'){T.err='';recStart((wav,err)=>{if(err)return aiFail(err);v==='chat'?chatSend(wav,''):transSend(wav,'')}).then(()=>{T.rec=true;render(false)}).catch(aiFail);return true}
+ if(a==='recstop'){T.rec=false;T.busy=true;render(false);recStop();return true}
+ if(a==='chatsend'){const t=($('ans').value||'').trim();if(!t){T.err='英語で入力してから、送ってください。';render(false)}else chatSend(null,t);return true}
+ if(a==='trdir'){T.dir=v;T.tr=null;T.err='';render(false);return true}
+ if(a==='trsend'){const t=($('trin').value||'').trim();if(!t){T.err='言葉を入れてから、押してください。';render(false)}else transSend(null,t);return true}
+ if(a==='yn'){S.big={yn:true};render(false);return true}
+ if(a==='ynans'){S.big=null;S.msg='相手の答え：'+v;render(true);return true}
+ if(a==='aisave'){const k=($('aikey').value||'').trim();if(!k){T.err='';S.msg='鍵を入れてください。';render(false);return true}
+  try{localStorage.setItem(AIKEY,k);localStorage.removeItem(AIMODEL)}catch(e){}S.msg='AIの鍵を保存しました。「接続を確かめる」を押してください。';render(true);return true}
+ if(a==='aidel'){try{localStorage.removeItem(AIKEY);localStorage.removeItem(AIMODEL)}catch(e){}S.msg='AIの鍵を消しました。';render(true);return true}
+ if(a==='aitest'){T.busy=true;S.msg='';render(false);
+  aiPickModel().then(()=>aiCall([{text:'Answer with ONE JSON object only: {"ok": true, "hello": a five-word friendly greeting in English}'}]))
+   .then(r=>{T.busy=false;S.msg='AIにつながりました。モデル：'+aiModel()+'。返事：'+String(r.hello||'').slice(0,60);render(true)})
+   .catch(e=>{T.busy=false;S.msg=(e&&e.message)||'AIに接続できませんでした。';render(true)});return true}
+ return false}
+
 /* ===== 話す、緊急、帰る ===== */
 function vTalk(){
- return `<div class="chips">${Object.keys(PH).map(k=>`<button class="chip ${k===S.cat?'on':''}" data-act="cat:${k}" type="button">${PH[k].t}</button>`).join('')}</div>
+ if(T.view==='practice')return vPractice();
+ if(T.view==='chat')return vChat();
+ if(T.view==='trans')return vTrans();
+ if(T.view==='aikey')return vAiKey();
+ return `<button class="btn main" data-act="tv:practice" type="button">AIと英会話の練習<small>場面を選んで、声か文字で答えます</small></button>
+ <button class="btn soft" data-act="tv:trans" type="button">翻訳<small>日本語を英語に、相手の英語を日本語に</small></button>
+ <h2>ひとこと集</h2>
+ <div class="chips">${Object.keys(PH).map(k=>`<button class="chip ${k===S.cat?'on':''}" data-act="cat:${k}" type="button">${PH[k].t}</button>`).join('')}</div>
  <p class="note">英文は下書きです。確認が済むまで実際には使わないでください。</p>${PH[S.cat].p.map(phrase).join('')}
- <h2>これから作る機能</h2><div class="soon">AIと英会話の練習<em>段階3</em></div><div class="soon">翻訳と、相手が押すボタン<em>段階3</em></div>`}
+ <button class="btn" data-act="tv:aikey" type="button">AIの設定<small>${aiKey()?'設定済み':'まだ設定していません'}</small></button>`}
 function vSos(){
  return `<div class="card alert"><p class="eyebrow">アメリカの緊急電話（警察・救急・消防）</p><p class="tel">911</p><p class="note">この試作から電話はかかりません。</p></div>
  <p class="note">内容は見本です。訳文は専門家の確認前です。</p>
@@ -402,7 +592,7 @@ function vHome(){
 function render(top){
  SAY=[];MAPCFG=null;CUR=null;SVSTOP=null;if(PV.el&&PV.el.parentNode)PV.el.parentNode.removeChild(PV.el);if(GM.el&&GM.el.parentNode)GM.el.parentNode.removeChild(GM.el);
  const on=online();
- const titles={today:'今日',trip:{list:'旅程',add:'場所を足す',edit:'順番を直す',pv:'下見の旅',key:'Googleの設定',pick:'地図で場所を決める'}[S.view]||'旅程',talk:'話す',sos:'緊急カード'};
+ const titles={today:'今日',trip:{list:'旅程',add:'場所を足す',edit:'順番を直す',pv:'下見の旅',key:'Googleの設定',pick:'地図で場所を決める'}[S.view]||'旅程',talk:{home:'話す',practice:'英会話の練習',chat:'英会話の練習',trans:'翻訳',aikey:'AIの設定'}[T.view]||'話す',sos:'緊急カード'};
  $('title').textContent=S.home?'ホテルへ帰る':titles[S.tab];
  $('net').className='net'+(on?'':' off');
  $('net').innerHTML=`<i></i>${on?'通信あり':'通信なし'}`;
@@ -410,7 +600,8 @@ function render(top){
  document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('on',!S.home&&t.dataset.act==='tab:'+S.tab));
  $('main').innerHTML=(S.msg?`<p class="toast" role="status">${esc(S.msg)}</p>`:'')+(S.home?vHome():({today:vToday,trip:vTrip,talk:vTalk,sos:vSos})[S.tab]());
  const b=$('big');
- if(S.big){b.className='show';b.innerHTML=`<p class="b-ja">${esc(S.big.ja)}</p><p class="b-en">${esc(S.big.en)}</p>${S.big.addr?`<p class="b-en" style="font-size:30px">${esc(S.big.addr)}</p>`:''}<button class="btn" data-act="closebig" type="button">閉じる</button>`}
+ if(S.big&&S.big.yn){b.className='show';b.innerHTML=`<p class="b-ja">この画面を、相手に見せてください</p><p class="b-en" style="font-size:34px">Please tap your answer.</p><button class="btn main" data-act="ynans:はい" type="button">Yes</button><button class="btn main" data-act="ynans:いいえ" type="button">No</button><button class="btn" data-act="ynans:分かりません" type="button">I don't know</button><button class="btn" data-act="closebig" type="button">閉じる</button>`}
+ else if(S.big){b.className='show';b.innerHTML=`<p class="b-ja">${esc(S.big.ja)}</p><p class="b-en">${esc(S.big.en)}</p>${S.big.addr?`<p class="b-en" style="font-size:30px">${esc(S.big.addr)}</p>`:''}<button class="btn" data-act="closebig" type="button">閉じる</button>`}
  else{b.className='';b.innerHTML=''}
  if(top)$('main').scrollTop=0;
  drawMap();if(SVSTOP)mountPano(SVSTOP);save();
@@ -481,6 +672,7 @@ document.addEventListener('click',e=>{
   const nm=($('pname').value||'').trim()||'地図で選んだ場所';const after=addStop({k:'sight',ja:nm,en:nm,lat:PICK.lat,lng:PICK.lng,desc:'地図で選んだ場所'});PICK=null;S.view='list';S.msg=`「${nm}」を「${after}」の次に足しました。`;render(true);return}
  if(a==='refit'){if(FIT)try{FIT()}catch(err){}return}
  S.msg='';
+ if(aiAct(a,v,el))return;
  const resetWalk=()=>{S.idx=1;S.phase='next';S.step=0};
  if(a==='gokey'){S.tab='trip';S.view='key';S.home=false}
  else if(a==='tab'){S.tab=v;S.home=false;if(v==='trip'&&S.view!=='pv')S.view='list'}
@@ -510,7 +702,7 @@ document.addEventListener('click',e=>{
  else if(a==='add'){const c=S.cands[+v];const after=addStop(c);S.cands.splice(+v,1);S.msg=`「${c.ja}」を「${after}」の次に足しました。`}
  else if(a==='drop'){S.cands.splice(+v,1);top=false}
  else if(a==='cat'){S.cat=v;top=false}
- else if(a==='talk'){S.cat=v;S.tab='talk';S.home=false}
+ else if(a==='talk'){S.cat=v;S.tab='talk';S.home=false;T.view='home'}
  else if(a==='home'){S.home=true}
  else if(a==='closehome'){S.home=false}
  else if(a==='say'){speak(SAY[+v]);if(!S.msg)return;top=false}
